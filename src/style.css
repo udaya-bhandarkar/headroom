@@ -57,6 +57,9 @@
   .main { @apply border-action bg-action font-semibold text-white hover:bg-[#1c43bd]; }
   .stop { @apply border-warn bg-warn font-semibold text-white hover:bg-[#8f2413]; }
   .link { @apply inline-flex min-h-11 items-center gap-2 font-medium text-action lg:min-h-9; }
+  /* In a pop-up the save button stays in view while the rest scrolls. */
+  dialog .foot { --pad: max(env(safe-area-inset-bottom), 0.75rem); position: sticky; bottom: 0; z-index: 1; margin-bottom: calc(var(--pad) * -1); padding-block: 0.75rem var(--pad); background: #fff; }
+  dialog:has(.foot) { scroll-padding-bottom: 5.5rem; }
   .note { @apply text-sm text-quiet; }
   .bad { @apply text-sm font-medium text-warn; }
   .check { @apply flex min-h-11 items-center gap-3 lg:min-h-9; }

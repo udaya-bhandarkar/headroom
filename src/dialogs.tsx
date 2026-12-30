@@ -4,20 +4,15 @@ import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, 
 import { CatSelect, fmtDate, fmtNear, FreqSelect, LONG, MoneyInput, useApp, useMoney, type Repeats, type Route } from './ctx.tsx'
 import { Dialog, Dot, Err, Field, Logo, Pick, Sheet, shut } from './ui.tsx'
 import { budgetLines, newest } from './figures.ts'
-import { BRANDS, brandOf } from './brands.ts'
+import { brandOf } from './brands.ts'
 
 const TYPES: [Kind, string][] = [['expense', 'Expense'], ['income', 'Income']]
 const TIMING = 'Moves earlier when that day is a weekend or a bank holiday in England.'
 const PAY = `${TIMING} It counts towards the month after, which is the month it pays for.`
 
-/** Suggests names used before, then shops we know. */
-function Names() {
-  const { s } = useApp(), names = useMemo(() => [...new Set([...newest(s.tx).slice(0, 400).map(t => t.note), ...BRANDS.map(b => b.name)])].filter(Boolean), [s.tx])
-  return <datalist id="names">{names.map(n => <option key={n} value={n} />)}</datalist>
-}
 /** A name box that shows the logo as soon as it knows the shop. */
 function NameInput({ value, onChange, cat, label, id, placeholder, max = 200 }: { value: string; onChange: (v: string) => void; cat: string; label: string; id?: string; placeholder?: string; max?: number }) {
-  return <span className="relative block"><Logo note={value} cat={cat} className="absolute top-1/2 left-2 size-7 -translate-y-1/2 rounded-md lg:size-6" /><input id={id} aria-label={label} list="names" className="box pl-11 lg:pl-10" autoComplete="off" maxLength={max} placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)} /></span>
+  return <span className="relative block"><Logo note={value} cat={cat} className="absolute top-1/2 left-2 size-7 -translate-y-1/2 rounded-md lg:size-6" /><input id={id} aria-label={label} className="box pl-11 lg:pl-10" autoComplete="off" maxLength={max} placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)} /></span>
 }
 
 export function TxDialog({ id, split: cut, date, note: called }: { id?: string; split?: boolean; date?: string; note?: string }) {
@@ -58,7 +53,7 @@ export function TxDialog({ id, split: cut, date, note: called }: { id?: string; 
   }
   const drop = () => { const ids = new Set(group.map(t => t.id)); up(s => ({ ...s, tx: s.tx.filter(t => !ids.has(t.id)) }), split ? 'All parts deleted' : 'Deleted', true); open(null) }
 
-  return <Dialog label={old ? 'Edit entry' : 'New entry'} onClose={() => open(null)} className="mt-auto max-h-[96dvh] w-full max-w-none overflow-x-hidden overflow-y-auto rounded-t-2xl lg:m-auto lg:max-w-[37.5rem] lg:rounded-2xl"><Names />
+  return <Dialog label={old ? 'Edit entry' : 'New entry'} onClose={() => open(null)} className="mt-auto max-h-[96dvh] w-full max-w-none overflow-x-hidden overflow-y-auto rounded-t-2xl lg:m-auto lg:max-w-[37.5rem] lg:rounded-2xl">
     <form onSubmit={e => { e.preventDefault(); save() }}>
       <header className="flex items-center justify-between gap-3 px-5 py-3"><h2 className="text-lg font-semibold tracking-tight">{old ? 'Edit entry' : 'New entry'}</h2>
         <Pick label="Type" value={type} options={TYPES} onChange={k => { if (k === type) return; setType(k); setPicked(k === 'income' && s.cats.some(c => c.id === 'salary') ? 'salary' : ''); setParts([]); setMissing('') }} /></header>
@@ -78,7 +73,7 @@ export function TxDialog({ id, split: cut, date, note: called }: { id?: string; 
         <Err>{missing}</Err></div>
       {touch && !split && <div role="group" aria-label="Amount keypad" className="grid grid-cols-3 border-t border-line bg-panel px-3 lg:hidden">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map(key => <button key={key} type="button" disabled={key === '.' && !digits} onClick={() => press(key)} aria-label={key === 'back' ? 'Delete last digit' : key === '.' ? 'Decimal point' : key}
         className="flex h-[clamp(2.5rem,5.6dvh,3.25rem)] touch-manipulation items-center justify-center rounded-xl text-2xl font-medium select-none active:bg-track disabled:invisible">{key === 'back' ? <Delete size={24} strokeWidth={1.75} aria-hidden /> : key}</button>)}</div>}
-      <footer className="flex items-center gap-2 border-t border-line px-5 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)]">
+      <footer className="sticky bottom-0 z-1 flex items-center gap-2 border-t border-line bg-white px-5 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)]">
         {type === 'expense' && !split && !repeat && <button type="button" className="btn" onClick={() => setParts([{ cat: 'other', amount: 0 }])}>Split</button>}
         {old && <button type="button" className="btn text-warn" onClick={drop}>{split ? 'Delete all' : 'Delete'}</button>}
         <span className="flex-1" /><button type="button" className="btn" onClick={() => open(null)}>Cancel <span className="key">Esc</span></button><button className="btn main whitespace-nowrap max-lg:flex-1 max-lg:px-2">{total > 0 ? `Save ${m(total)}` : 'Save'} <span className="key"><CornerDownLeft size={12} className="my-1" aria-hidden /></span></button></footer>
@@ -88,15 +83,15 @@ export function TxDialog({ id, split: cut, date, note: called }: { id?: string; 
 /** `onSave` returns what is wrong, or nothing when it saved. Used in the details panel and, inside a sheet, on its own. */
 function Form({ onSave, onDelete, del = 'Delete', save = 'Save', changed = true, children }: { onSave: () => string | void; onDelete?: () => boolean | void; del?: string; save?: string; changed?: boolean; children: ReactNode }) {
   const [err, setErr] = useState('')
-  return <form className="grid grid-cols-[minmax(0,1fr)] gap-3" onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const form = e.currentTarget, bad = onSave() ?? ''; setErr(bad); if (!bad) shut(form) }}>{children}<Err>{err}</Err>
-    <div className="mt-1 flex gap-2"><button className={`btn flex-1 ${changed ? 'main' : ''}`} disabled={!changed}>{save}</button>{onDelete && <button type="button" className="btn flex-1 text-warn" onClick={e => { const el = e.currentTarget; if (onDelete() !== false) shut(el) }}>{del}</button>}</div></form>
+  return <form className="@container grid grid-cols-[minmax(0,1fr)] gap-3" onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const form = e.currentTarget, bad = onSave() ?? ''; setErr(bad); if (!bad) shut(form) }}>{children}<Err>{err}</Err>
+    <div className="foot mt-1 flex gap-2"><button className={`btn flex-1 ${changed ? 'main' : ''}`} disabled={!changed}>{save}</button>{onDelete && <button type="button" className="btn flex-1 text-warn" onClick={e => { const el = e.currentTarget; if (onDelete() !== false) shut(el) }}>{del}</button>}</div></form>
 }
 const DateBox = ({ value, onChange, min = MIN, max = MAX }: { value: string; onChange: (v: string) => void; min?: string; max?: string }) => <input type="date" className="box" min={min} max={max} value={value} onChange={e => onChange(e.target.value)} />
 
 /** Edits one entry where it stands. */
 export function EntryForm({ t }: { t: Tx }) {
   const { s, up, open } = useApp(), { r } = useMoney(), [x, setX] = useState(t), set = (v: Partial<Tx>) => setX(x => ({ ...x, ...v })), kind = kindOf(s)(t.cat), parts = t.group ? s.tx.filter(v => v.group === t.group) : []
-  return <><Names /><Form changed={JSON.stringify(x) !== JSON.stringify(t)} onSave={() => {
+  return <><Form changed={JSON.stringify(x) !== JSON.stringify(t)} onSave={() => {
     if (x.amount <= 0) return 'Enter an amount above zero.'
     if (!validDate(x.date) || !inRange(x.date)) return 'Choose a date from 2000 onwards.'
     up(s => ({ ...s, tx: s.tx.map(v => v.id === t.id ? { ...v, amount: x.amount, cat: x.cat, date: x.date, note: x.note.trim() || s.cats.find(c => c.id === x.cat)!.name } : v) }), 'Saved', true)
@@ -140,14 +135,14 @@ export function RecForm({ rec, income }: { rec?: Rec; income?: boolean }) {
     if (r.end && r.end < r.start) return 'The last date is before the first.'
     const n = { ...r, name: r.name.trim() }; if (!n.end) delete n.end; if (!n.last) delete n.last
     up(s => setRec(s, n), 'Saved', true)
-  }} onDelete={rec && (() => up(s => ({ ...s, recs: s.recs.filter(x => x.id !== rec.id) }), `${rec.name} deleted. Past entries kept.`, true))}><Names />
+  }} onDelete={rec && (() => up(s => ({ ...s, recs: s.recs.filter(x => x.id !== rec.id) }), `${rec.name} deleted. Past entries kept.`, true))}>
     {!rec && <Pick label="Type" value={k} options={[['expense', 'Bill'], ['income', 'Income']]} onChange={x => x !== k && set({ cat: x === 'income' ? pay : 'other' })} />}
     <Field label="Name"><NameInput label="Name" max={80} cat={r.cat} placeholder={k === 'income' ? 'Salary' : 'Rent, Netflix…'} value={r.name} onChange={name => { const g = guessCat(s, name, k); set(rec || FIXED_CATS.includes(g) ? { name } : { name, cat: g }) }} /></Field>
-    <Field label="Amount"><MoneyInput label="Amount" value={r.amount} onChange={amount => set({ amount })} /></Field>
+    <div className="grid gap-3 @min-[20rem]:grid-cols-2"><Field label="Amount"><MoneyInput label="Amount" value={r.amount} onChange={amount => set({ amount })} /></Field>
+      <Field label="Category"><CatSelect kind={k} value={r.cat} onChange={cat => set({ cat })} /></Field></div>
     <Field label="Repeats"><FreqSelect value={r} onChange={v => set({ freq: v!.freq, last: v!.last })} /></Field>
     {r.last && <p className="note -mt-1">{k === 'income' ? PAY : TIMING}</p>}
-    <Field label="Category"><CatSelect kind={k} value={r.cat} onChange={cat => set({ cat })} /></Field>
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-1"><Field label={r.last ? 'Starting from' : 'First date'}><DateBox value={r.start} onChange={start => set({ start })} /></Field><Field label="Last (optional)"><DateBox value={r.end ?? ''} onChange={v => set({ end: v || undefined })} /></Field></div>
+    <div className="grid gap-3 @min-[20rem]:grid-cols-2"><Field label={r.last ? 'Starting from' : 'First date'}><DateBox value={r.start} onChange={start => set({ start })} /></Field><Field label="Last (optional)"><DateBox value={r.end ?? ''} onChange={v => set({ end: v || undefined })} /></Field></div>
     <p className="note">{rec ? 'Changes affect future dates. Entries already recorded stay as they are.' : `Dates since ${fmtNear(s.start, today, LONG)} that have already passed are recorded for you.`}</p>
   </Form>
 }
