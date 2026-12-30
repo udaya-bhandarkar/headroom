@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as e from './engine.ts'
+import { autopost, defaultCats, emptyState, guessCat, lastWorkday, project, safeToSpend, setRec, totals, validate } from './engine.ts'
+import { BRANDS, brandOf } from './brands.ts'
 
 const base = (over: Partial<e.State> = {}): e.State => ({ ...e.emptyState('GBP', '2027-01-01'), ...over })
 const rec = (o: Partial<e.Rec>): e.Rec => ({ id: 'r', name: 'Rent', amount: 100000, cat: 'housing', freq: 'monthly', start: '2027-01-31', through: '2026-12-31', ...o })
@@ -130,4 +132,56 @@ test('export neutralises formulas; backup round-trips and rejects junk', () => {
   assert.throws(() => e.validate({ v: 1 }), /not a Headroom/)
   assert.throws(() => e.validate({ ...s, tx: [tx({ amount: 1.5 })] }), /amount/)
   assert.throws(() => e.validate({ ...s, tx: [tx({ cat: 'zz' })] }), /category/)
+})
+
+test('the last working day steps back past weekends and bank holidays', () => {
+  const on = (y: number, m: number) => lastWorkday(y * 12 + m - 1)
+  assert.deepEqual([on(2026, 12), on(2027, 1), on(2027, 2), on(2027, 5), on(2027, 10)], ['2026-12-31', '2027-01-29', '2027-02-26', '2027-05-28', '2027-10-29'])
+  assert.equal(on(2026, 8), '2026-08-28') // Monday the 31st is the summer bank holiday
+  assert.equal(on(2024, 3), '2024-03-28') // Good Friday was the 29th
+  assert.equal(on(2018, 3), '2018-03-29') // Good Friday was the 30th
+})
+
+test('pay on the last working day counts in the month after, and reaches the balance on the day', () => {
+  const s = emptyState('GBP', '2026-12-30')
+  s.opening = 50000
+  s.recs.push({ id: 'pay', name: 'Salary', amount: 310000, cat: 'salary', freq: 'monthly', last: true, start: '2026-12-01', through: '2026-12-29' })
+  const jan = autopost(s, '2027-01-01')
+  assert.deepEqual(jan.tx.map(t => t.date), ['2026-12-31'])
+  assert.equal(safeToSpend(s, '2026-12-30').income, 0)
+  assert.equal(safeToSpend(jan, '2027-01-01').income, 310000)
+  assert.equal(safeToSpend(jan, '2027-01-01').today, 10000)
+  const p = project(jan, '2027-01-01')
+  assert.equal(p.before, 360000)
+  assert.equal(p.balance[27], 360000)
+  assert.equal(p.balance[28], 670000)
+  assert.ok(p.months.every(m => m.income === 310000))
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(jan))).recs, jan.recs)
+  // The last day of January: this month still has its own pay, not two.
+  assert.equal(safeToSpend(autopost(jan, '2027-01-31'), '2027-01-31').income, 310000)
+})
+
+test('shops are recognised from typed and bank wording', () => {
+  const is = (note: string) => brandOf(note)?.name
+  assert.deepEqual(['tfl', 'TFL TRAVEL CH', 'TESCO STORES 3214 LONDON', 'UBER *EATS HELP.UBER.COM', 'Uber trip', "Sainsbury's", 'AMZNMktplace*2K4', 'BOOTS 1234', 'M&S Simply Food'].map(is),
+    ['TfL', 'TfL', 'Tesco', 'Uber Eats', 'Uber', 'Sainsbury’s', 'Amazon', 'Boots', 'M&S'])
+  assert.deepEqual(['hiking boots', 'three coffees', 'next week’s shop', 'Supermarket', '', 'gifts for Sky'].map(is), Array(6).fill(undefined))
+  assert.equal(guessCat(emptyState('GBP', '2027-01-01'), 'Deliveroo'), 'eating')
+  assert.equal(guessCat(emptyState('GBP', '2027-01-01'), 'TFL TRAVEL CH'), 'transport')
+  assert.equal(new Set(BRANDS.map(b => b.name)).size, BRANDS.length)
+  assert.ok(BRANDS.every(b => defaultCats().some(c => c.id === b.cat)))
+})
+
+test('moving pay to the last working day, or deleting it, leaves past months alone', () => {
+  const s = emptyState('GBP', '2027-05-01'), pay = { id: 'pay', name: 'Salary', amount: 100, cat: 'salary', freq: 'monthly' as const, start: '2027-05-01', through: '2027-04-30' }
+  s.recs.push(pay)
+  const moved = autopost(setRec(autopost(s, '2027-06-17'), { ...pay, last: true }), '2027-07-01')
+  assert.deepEqual(moved.tx.map(t => t.date), ['2027-05-01', '2027-06-01', '2027-06-30'])
+  const months = (x: typeof s) => [4, 5, 6, 7].map(m => totals(x)('salary', 2027 * 12 + m))
+  assert.deepEqual(months(moved), [100, 100, 100, 0])
+  assert.deepEqual(months({ ...moved, recs: [] }), [100, 100, 100, 0])
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(moved))).tx, moved.tx)
+  // Pay that used to arrive on the 28th was already for the month after.
+  const late = autopost({ ...s, recs: [{ ...pay, start: '2027-05-28' }] }, '2027-06-01')
+  assert.deepEqual(months(autopost(setRec(late, { ...late.recs[0], last: true }), '2027-06-30')), [0, 100, 100, 0])
 })

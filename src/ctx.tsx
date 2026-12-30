@@ -1,11 +1,14 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { digitsOf, monthName, monthOf, parseAmount, yearOf, type Goal, type Projection, type Rec, type State } from './engine.ts'
+import { digitsOf, monthName, monthOf, parseAmount, yearOf, type Freq, type Projection, type Rec, type State, type Tx } from './engine.ts'
 import { Stepper } from './ui.tsx'
+import { FREQ, LAST } from './figures.ts'
 
-export type Open = { k: 'tx'; id?: string } | { k: 'cat'; id?: string } | { k: 'rec'; rec?: Rec; income?: boolean } | { k: 'goal'; goal?: Goal } | { k: 'save'; goal: Goal } | { k: 'import' } | { k: 'opening' }
+export type Open = { k: 'tx'; id?: string; split?: boolean; date?: string; note?: string } | { k: 'search' } | { k: 'cat'; id?: string } | { k: 'rec'; rec?: Rec; income?: boolean } | { k: 'goal' } | { k: 'import' } | { k: 'opening' }
 export type Route = 'today' | 'budget' | 'entries' | 'more' | 'bills' | 'goals' | 'year' | 'account'
 /** What the account screen has to say after signing in, signing out or deleting. */
 export type News = { failed?: boolean; done?: string }
+/** What the entries screen shows: words to match, every month or one, and the entry picked. `open` shows it on a phone. */
+export type Look = { text: string; all: boolean; sel?: string; open?: boolean }
 export type Ctx = {
   s: State; today: string; sample: boolean
   /** The year being looked at, and the year today falls in. */
@@ -15,6 +18,9 @@ export type Ctx = {
   go: (r: Route) => void
   /** Counted from year 0, as in the engine, so it carries its year. */
   month: number; setMonth: (m: number) => void
+  look: Look; setLook: (l: Look) => void
+  /** Opens an entry on the entries screen. */
+  show: (t: Tx) => void
   replace: (s: State) => void
   /** Clears the budget; resolves with a message if it couldn't. */
   erase: () => Promise<string>
@@ -61,6 +67,12 @@ export function MoneyInput({ value, onChange, label, autoFocus }: { value: numbe
   useEffect(() => { if (parse(v) !== value) setV(str(value)) }, [value])
   return <input aria-label={label} className="box" autoFocus={autoFocus} inputMode="decimal" autoComplete="off" placeholder={`${symbol}0`} value={v} onFocus={e => e.target.select()}
     onChange={e => { setV(e.target.value); const n = parse(e.target.value); if (n !== null && n >= 0) onChange(n) }} />
+}
+/** How often something repeats. "last" is a monthly item on the last working day. */
+export type Repeats = { freq: Freq; last?: true }
+export function FreqSelect({ value, onChange, never }: { value: Repeats | null; onChange: (v: Repeats | null) => void; never?: boolean }) {
+  return <select aria-label="Repeats" className="box" value={value ? value.last ? 'last' : value.freq : ''} onChange={e => { const v = e.target.value; onChange(!v ? null : v === 'last' ? { freq: 'monthly', last: true } : { freq: v as Freq }) }}>
+    {never && <option value="">Doesn’t repeat</option>}{Object.entries(FREQ).flatMap(([v, name]) => [<option key={v} value={v}>{name}</option>, ...(v === 'monthly' ? [<option key="last" value="last">{LAST}</option>] : [])])}</select>
 }
 export function CatSelect({ value, onChange, kind, label = 'Category', className = 'box' }: { value: string; onChange: (v: string) => void; kind: string; label?: string; className?: string }) {
   const { s } = useApp()

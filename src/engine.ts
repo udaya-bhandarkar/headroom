@@ -1,6 +1,8 @@
 // Pure money logic. All amounts are integers in minor units (pence, cents).
 // Dates are ISO strings, days are counted from 1970, and months are counted from year 0 (2027-01 is 2027 * 12),
 // so nothing here is tied to a particular year.
+import { brandOf } from './brands.ts'
+
 const DAY = 864e5
 /** Dates outside this range are typing or import mistakes. */
 export const MIN = '2000-01-01', MAX = '2099-12-31'
@@ -10,10 +12,12 @@ export type Kind = 'expense' | 'income'
 /** `limits` is January to December, repeated every year. `from` replaces it from a month ("2027-06") onwards,
  *  and `once` changes a single month. Read them with limitFor and write them with setLimit. */
 export type Cat = { id: string; name: string; kind: Kind; rollover: boolean; limits: number[]; from?: Record<string, number>; once?: Record<string, number> }
-export type Tx = { id: string; date: string; amount: number; cat: string; note: string; rec?: string; group?: string }
+/** `next`: pay that counts in the month after its date. */
+export type Tx = { id: string; date: string; amount: number; cat: string; note: string; rec?: string; group?: string; next?: true }
 export type Freq = 'weekly' | 'fortnightly' | 'fourweekly' | 'monthly' | 'quarterly' | 'yearly'
-/** `through`: occurrences up to this date have already been turned into transactions. */
-export type Rec = { id: string; name: string; amount: number; cat: string; freq: Freq; start: string; end?: string; through: string }
+/** `through`: occurrences up to this date have already been turned into transactions.
+ *  `last`: a monthly item that falls on the last working day of each month. */
+export type Rec = { id: string; name: string; amount: number; cat: string; freq: Freq; last?: true; start: string; end?: string; through: string }
 export type Goal = { id: string; name: string; target: number; initial: number; start: string; due: string; saves: { id: string; date: string; amount: number }[] }
 export type State = { v: 1; currency: string; opening: number; start: string; cats: Cat[]; tx: Tx[]; recs: Rec[]; goals: Goal[] }
 
@@ -74,25 +78,39 @@ export function setLimit(c: Cat, m: number, n: number, onwards: boolean): Cat {
 const DAYSTEP: Partial<Record<Freq, number>> = { weekly: 7, fortnightly: 14, fourweekly: 28 }
 const MONTHSTEP: Partial<Record<Freq, number>> = { monthly: 1, quarterly: 3, yearly: 12 }
 
+/** Easter Sunday as a day number (Gregorian computus). */
+function easter(y: number) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7, n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114
+  return Date.UTC(y, Math.floor(n / 31) - 1, n % 31 + 1) / DAY
+}
+/** The last Monday to Friday of a month that isn't a bank holiday in England. Only Easter and the last Mondays of May and August can fall this late. */
+export function lastWorkday(m: number): string {
+  const sunday = easter(Math.floor(m / 12)), weekday = (i: number) => (i + 4) % 7
+  let i = monthStart(m + 1) - 1
+  while (weekday(i) % 6 === 0 || i === sunday - 2 || i === sunday + 1 || weekday(i) === 1 && (m % 12 === 4 || m % 12 === 7) && i + 7 >= monthStart(m + 1)) i--
+  return iso(i)
+}
+
 /** Every date a recurring item falls on, up to and including `until`. The 31st becomes the last day of shorter months. */
 export function occurrences(r: Rec, until: string): string[] {
   const out: string[] = [], step = DAYSTEP[r.freq], last = r.end && r.end < until ? r.end : until
   if (step) for (let i = idx(r.start); i <= idx(last); i += step) out.push(iso(i))
   else for (let m = monthOf(r.start); m <= monthOf(last); m += MONTHSTEP[r.freq]!) {
-    const d = iso(monthStart(m) + Math.min(+r.start.slice(8), monthDays(m)) - 1)
-    if (d <= last) out.push(d)
+    const d = r.last ? lastWorkday(m) : iso(monthStart(m) + Math.min(+r.start.slice(8), monthDays(m)) - 1)
+    if (d >= r.start && d <= last) out.push(d)
   }
   return out
 }
 
 /** Occurrences up to `until` that are not yet transactions. */
 export function pending(s: State, r: Rec, until: string): string[] {
-  const done = new Set(MONTHSTEP[r.freq] ? s.tx.filter(t => t.rec === r.id).map(t => monthOf(t.date)) : [])
+  const next = paysNext(s, r), done = new Set(MONTHSTEP[r.freq] ? s.tx.filter(t => t.rec === r.id && !!t.next === next).map(t => monthOf(t.date)) : [])
   return occurrences(r, until).filter(d => d > r.through && d >= s.start && !done.has(monthOf(d)))
 }
 
 /** The same on every device, so two devices recording one payment produce one entry. */
-const occurrenceId = (r: Rec, date: string) => `${r.id}:${MONTHSTEP[r.freq] ? date.slice(0, 7) : date}`
+const occurrenceId = (r: Rec, date: string) => `${r.id}:${MONTHSTEP[r.freq] && !r.last ? date.slice(0, 7) : date}`
 
 /** Turn occurrences that have arrived into real transactions. Returns the same object when nothing changed. */
 export function autopost(s: State, today: string): State {
@@ -101,16 +119,23 @@ export function autopost(s: State, today: string): State {
   const recs = s.recs.map(r => {
     if (r.through >= today) return r
     changed = true
-    for (const date of pending(s, r, today)) if (!s.tx.some(t => t.id === occurrenceId(r, date))) tx.push({ id: occurrenceId(r, date), date, amount: r.amount, cat: r.cat, note: r.name, rec: r.id })
+    for (const date of pending(s, r, today)) if (!s.tx.some(t => t.id === occurrenceId(r, date))) tx.push({ id: occurrenceId(r, date), date, amount: r.amount, cat: r.cat, note: r.name, rec: r.id, ...(paysNext(s, r) ? { next: true as const } : {}) })
     return { ...r, through: today }
   })
   return changed ? { ...s, recs, tx: [...s.tx, ...tx] } : s
 }
 /** Adds an entry that repeats. If its date has come it is recorded now, and later dates record themselves as they arrive. */
-export function addRepeating(s: State, t: Tx, freq: Freq, today: string): State {
+export function addRepeating(s: State, t: Tx, freq: Freq, today: string, last = false): State {
   const id = uid(), come = t.date <= today, others = s.tx.filter(x => x.id !== t.id)
-  const rec: Rec = { id, name: t.note.slice(0, 80), amount: t.amount, cat: t.cat, freq, start: t.date, through: come ? t.date : today }
-  return autopost({ ...s, recs: [...s.recs, rec], tx: come ? [...others, { ...t, rec: id }] : others }, today)
+  const rec: Rec = { id, name: t.note.slice(0, 80), amount: t.amount, cat: t.cat, freq, ...(last ? { last: true as const } : {}), start: t.date, through: come ? t.date : today }
+  return autopost({ ...s, recs: [...s.recs, rec], tx: come ? [...others, late(s, rec, { ...t, rec: id })] : others }, today)
+}
+/** Pay from the second half of a month is for the next one, once it is set to arrive on the last working day. */
+const late = (s: State, r: Rec, t: Tx): Tx => paysNext(s, r) && +t.date.slice(8) > 15 ? { ...t, next: true } : t
+/** Saves changes to a repeating item. Pay already recorded keeps the month it counts in, unless it only now moves to the last working day. */
+export function setRec(s: State, r: Rec): State {
+  const old = s.recs.find(x => x.id === r.id), moved = !!old && !paysNext(s, old) && paysNext(s, r)
+  return { ...s, recs: old ? s.recs.map(x => x === old ? { ...r, through: x.through } : x) : [...s.recs, r], tx: moved ? s.tx.map(t => t.rec === r.id ? late(s, r, t) : t) : s.tx }
 }
 /** What it costs over the twelve months from today. */
 export const yearlyCost = (r: Rec, today: string) => r.amount * occurrences(r, shift(today, 364)).filter(d => d >= today).length
@@ -120,10 +145,12 @@ export const kindOf = (s: State) => {
   const m = new Map(s.cats.map(c => [c.id, c.kind]))
   return (id: string): Kind => m.get(id) ?? 'expense'
 }
+/** Pay that lands on the last working day is for the month after, so that is the month it counts in. The balance still changes on the day. */
+export const paysNext = (s: State, r?: Rec) => !!r?.last && kindOf(s)(r.cat) === 'income'
 /** Looks up what was recorded in a category in a month. */
 export function totals(s: State) {
-  const t = new Map<string, number>()
-  for (const x of s.tx) { const k = `${x.cat} ${monthOf(x.date)}`; t.set(k, (t.get(k) ?? 0) + x.amount) }
+  const t = new Map<string, number>(), kind = kindOf(s)
+  for (const x of s.tx) { const k = `${x.cat} ${monthOf(x.date) + (x.next && kind(x.cat) === 'income' ? 1 : 0)}`; t.set(k, (t.get(k) ?? 0) + x.amount) }
   return (cat: string, m: number) => t.get(`${cat} ${m}`) ?? 0
 }
 export function carry(s: State, c: Cat, m: number, t = totals(s)): number {
@@ -164,7 +191,7 @@ export function safeToSpend(s: State, today: string) {
   let income = 0, spent = 0, bills = 0, saving = 0
   for (const c of s.cats) c.kind === 'income' ? income += t(c.id, m) : spent += t(c.id, m)
   for (const r of s.recs) {
-    const due = pending(s, r, end).filter(d => monthOf(d) === m).length * r.amount
+    const late = paysNext(s, r) ? 1 : 0, due = pending(s, r, end).filter(d => monthOf(d) + late === m).length * r.amount
     kind(r.cat) === 'income' ? income += due : bills += due
   }
   for (const g of s.goals) saving += savedIn(g, m) + goalPlan(g, day).now
@@ -181,12 +208,14 @@ export function safeToSpend(s: State, today: string) {
 export function project(s: State, today: string, year = yearOf(activeDay(s, today))) {
   const lo = monthStart(Math.min(yearOf(s.start), year) * 12), first = monthStart(year * 12), stop = monthStart(year * 12 + 12), size = stop - lo, last = iso(stop - 1)
   const zero = () => Array<number>(size).fill(0)
-  const spend = zero(), income = zero(), planned = zero(), planIn = zero(), flex = zero(), save = zero()
+  const spend = zero(), income = zero(), planned = zero(), planIn = zero(), toCome = Array<number>(12).fill(0), flex = zero(), save = zero()
   const add = (a: number[], d: string, n: number) => { const i = idx(d) - lo; if (i >= 0 && i < size) a[i] += n }
   const kind = kindOf(s), t = totals(s), startI = idx(s.start), day = activeDay(s, today), curM = monthOf(day)
   for (const x of s.tx) add(kind(x.cat) === 'income' ? income : spend, x.date, x.amount)
   const due: { date: string; rec: Rec }[] = [], recM = new Map<string, number>()
   for (const r of s.recs) for (const d of pending(s, r, last)) {
+    const at = monthOf(d) + (paysNext(s, r) ? 1 : 0) - year * 12
+    if (kind(r.cat) === 'income' && at >= 0 && at < 12) toCome[at] += r.amount
     if (yearOf(d) === year) due.push({ date: d, rec: r })
     add(kind(r.cat) === 'income' ? planIn : planned, d, r.amount)
     const k = `${r.cat} ${monthOf(d)}`; recM.set(k, (recM.get(k) ?? 0) + r.amount)
@@ -221,7 +250,7 @@ export function project(s: State, today: string, year = yearOf(activeDay(s, toda
       if (c.kind === 'expense') { plan += limitFor(c, m); actual += t(c.id, m) } else inc += t(c.id, m)
     }
     const range = (a: number[]) => sum(a.slice(monthStart(m) - lo, monthStart(m) - lo + days))
-    return { at, days, plan, actual, forecast: Math.round(actual + range(planned) + range(flex)), income: inc + range(planIn) }
+    return { at, days, plan, actual, forecast: Math.round(actual + range(planned) + range(flex)), income: inc + toCome[k] }
   })
   const cut = (a: number[]) => a.slice(first - lo), days = stop - first
   return { year, first, days, before: first > lo ? balance[first - lo - 1] : s.opening, now: Math.min(days - 1, Math.max(-1, idx(today) - first)), spend: cut(spend), planned: cut(planned), balance: cut(balance), due, months,
@@ -265,8 +294,9 @@ export function guessCat(s: State, note: string, kind?: Kind): string {
   if (n) {
     const past = s.tx.findLast(t => t.note.toLowerCase() === n && has(t.cat))
     if (past) return past.cat
-    const named = s.cats.find(c => has(c.id) && ` ${n} `.includes(` ${c.name.toLowerCase()} `))
+    const shop = brandOf(note), named = s.cats.find(c => has(c.id) && (shop ? n === c.name.toLowerCase() : ` ${n} `.includes(` ${c.name.toLowerCase()} `)))
     if (named) return named.id
+    if (shop && has(shop.cat)) return shop.cat
     const words = new Set(n.split(/[^a-z]+/))
     for (const [id, list] of Object.entries(WORDS)) if (has(id) && list.split(' ').some(w => words.has(w))) return id
   }
@@ -378,8 +408,8 @@ export function validate(x: any): State {
   const cat = (v: unknown) => ids.has(v as string) ? v as string : bad('a record has an unknown category')
   return {
     v: 1, currency: x.currency, opening: int(x.opening, 'opening balance', -Number.MAX_SAFE_INTEGER), start: day(x.start, 'start date'), cats,
-    tx: x.tx.map((t: any) => ({ id: str(t.id, 'transaction id'), date: day(t.date, 'transaction date'), amount: int(t.amount, 'transaction amount', 1), cat: cat(t.cat), note: str(t.note, 'transaction note'), ...(t.rec ? { rec: str(t.rec, 'link') } : {}), ...(t.group ? { group: str(t.group, 'link') } : {}) })),
-    recs: x.recs.map((r: any) => ({ id: str(r.id, 'recurring id'), name: str(r.name, 'recurring name'), amount: int(r.amount, 'recurring amount', 1), cat: cat(r.cat), freq: r.freq in { ...DAYSTEP, ...MONTHSTEP } ? r.freq : bad('recurring schedule'), start: day(r.start, 'recurring date', false), ...(r.end ? { end: day(r.end, 'recurring end', false) } : {}), through: day(r.through, 'recurring date', false) })),
+    tx: x.tx.map((t: any) => ({ id: str(t.id, 'transaction id'), date: day(t.date, 'transaction date'), amount: int(t.amount, 'transaction amount', 1), cat: cat(t.cat), note: str(t.note, 'transaction note'), ...(t.rec ? { rec: str(t.rec, 'link') } : {}), ...(t.group ? { group: str(t.group, 'link') } : {}), ...(t.next === true ? { next: true as const } : {}) })),
+    recs: x.recs.map((r: any) => ({ id: str(r.id, 'recurring id'), name: str(r.name, 'recurring name'), amount: int(r.amount, 'recurring amount', 1), cat: cat(r.cat), freq: r.freq in { ...DAYSTEP, ...MONTHSTEP } ? r.freq : bad('recurring schedule'), ...(r.last === true && r.freq === 'monthly' ? { last: true as const } : {}), start: day(r.start, 'recurring date', false), ...(r.end ? { end: day(r.end, 'recurring end', false) } : {}), through: day(r.through, 'recurring date', false) })),
     goals: x.goals.map((g: any) => ({ id: str(g.id, 'goal id'), name: str(g.name, 'goal name'), target: int(g.target, 'goal target', 1), initial: int(g.initial, 'goal amount'), start: day(g.start, 'goal date', false), due: day(g.due, 'goal date', false), saves: Array.isArray(g.saves) ? g.saves.map((v: any) => ({ id: str(v.id, 'saving id'), date: day(v.date, 'saving date'), amount: int(v.amount, 'saving amount', 1) })) : bad('goal savings') })),
   }
 }
