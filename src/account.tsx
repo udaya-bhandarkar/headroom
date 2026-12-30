@@ -118,7 +118,7 @@ export function Setup({ today, done, linked }: { linked: boolean; today: string;
           <Field label="Money I have now" className="col-span-2"><input name="opening" className="box" inputMode="decimal" autoComplete="off" placeholder={`${symbol}0`} /></Field>
           <Field label="Monthly pay"><input name="pay" className="box" inputMode="decimal" autoComplete="off" placeholder={`${symbol}0`} /></Field>
           <Field label="Payday"><select className="box" value={when} onChange={e => setWhen(e.target.value)}><option value="last">Last working day</option><option value="day">Same date each month</option></select></Field>
-          {when === 'day' ? <Field label="Which date?" className="col-span-2"><input name="payday" className="box" inputMode="numeric" autoComplete="off" placeholder="1 to 31" /></Field> : <p className="note col-span-2">Moves earlier for weekends and bank holidays in England. It counts towards the month after, which is the month it pays for.</p>}</div>
+          {when === 'day' && <Field label="Which date?" className="col-span-2"><input name="payday" className="box" inputMode="numeric" autoComplete="off" placeholder="1 to 31" /></Field>}</div>
         <div className="mt-3"><Err>{err}</Err></div><button className="btn main mt-2 h-11 w-full">Start</button></form>
       <div className="mt-6 grid gap-2 text-center">
         {email === null ? <><p className="note">Have an account, or want to sync your devices?</p><GoogleButton /></>
