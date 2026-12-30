@@ -1,8 +1,8 @@
 // Runs sync for the signed-in person and says how it is going.
 import { useSyncExternalStore } from 'react'
-import { sb } from './auth.ts'
+import { sb, useEmail } from './auth.ts'
 import type { State } from './engine.ts'
-import { disk, hooks } from './store.ts'
+import { disk, hooks, useLedger } from './store.ts'
 import { adopt, changes, erase, forget, link, peek, signedOut, sync, type Api, type Change, type Local, type Row } from './sync.ts'
 
 /** linking: first contact, before we know what the account holds. separate: the ledger here isn't this account's. */
@@ -34,8 +34,8 @@ function trouble(e: unknown): Cloud {
   const { status, code, message } = e as { status?: number; code?: string; message?: string }
   if (!navigator.onLine || status === 0 || (status ?? 0) >= 500) return { kind: 'offline' }
   console.error('Sync failed', code, message)
-  return { kind: 'problem', why: status === 401 ? 'Your sign-in has expired. Sign in again to carry on syncing.' : code === '23503' ? 'This account no longer exists. Your ledger is safe in this browser.' : code === '54000' ? 'This ledger has reached its size limit.'
-    : code === '23514' ? "An entry wasn't accepted by the server. Your ledger is safe in this browser; download a backup from Settings." : 'Something went wrong while syncing. Your ledger is safe in this browser.' }
+  return { kind: 'problem', why: status === 401 ? 'Your sign-in has expired. Sign in again to carry on syncing.' : code === '23503' ? 'This account no longer exists. Your budget is safe on this device.' : code === '54000' ? 'This budget has reached its size limit.'
+    : code === '23514' ? "An entry wasn't accepted by the server. Your budget is safe on this device; download a backup from Account." : 'Something went wrong while syncing. Your budget is safe on this device.' }
 }
 
 async function run() {
@@ -84,7 +84,7 @@ function setUser(id: string) {
 export async function eraseEverywhere(): Promise<string> {
   const me = user
   try { await alone(async () => { if ((await disk.read()).user !== me) throw Error('not linked'); await erase(apiFor(me), disk) }); return '' }
-  catch (e) { const t = trouble(e); return t.kind === 'offline' ? "Your account can't be reached, so nothing was erased. Try again when you're online." : `The ledger wasn't erased. ${t.why}` }
+  catch (e) { const t = trouble(e); return t.kind === 'offline' ? "Your account can't be reached, so nothing was erased. Try again when you're online." : `The budget wasn't erased. ${t.why}` }
   finally { soon() }
 }
 
@@ -94,7 +94,7 @@ export const accountLedger = () => peek(apiFor(user), user)
 export async function chooseLedger(keep: 'browser' | 'account', shown: { here: State; account: Local }): Promise<string> {
   try {
     if (shown.account.user !== user) return 'A different account is signed in now. Nothing was changed.'
-    return await alone(() => adopt(apiFor(user), disk, keep, shown)) ? '' : 'One of these ledgers has just changed, so nothing was done. Check them again.'
+    return await alone(() => adopt(apiFor(user), disk, keep, shown)) ? '' : 'One of these budgets has just changed, so nothing was done. Check them again.'
   } catch (e) { const t = trouble(e); return t.kind === 'offline' ? "Your account can't be reached, so nothing was changed. Try again when you're online." : `Nothing was changed. ${t.why}` }
   finally { soon(0) }
 }
@@ -110,12 +110,12 @@ export async function leave(remove: boolean): Promise<string> {
   try {
     return await alone(async () => {
       if (remove) {
-        if ((await disk.read()).user !== me) return "This browser's ledger isn't in your account, so it can't be removed safely."
+        if ((await disk.read()).user !== me) return "The budget on this device isn't in your account, so it can't be removed safely."
         await sync(apiFor(me), disk)
         if (changes(await disk.read()).length) return 'Your latest changes are still being saved. Try again in a moment.'
       }
       await signOut()
-      return !remove || await forget(disk) ? '' : "You're signed out, but a change made just now isn't in your account yet, so the ledger was kept in this browser."
+      return !remove || await forget(disk) ? '' : "You're signed out, but a change made just now isn't in your account yet, so the budget was kept on this device."
     })
   } catch (e) { return why(e) }
 }
@@ -149,3 +149,15 @@ export async function deleteAccount(remove: boolean): Promise<string> {
 
 // Deferred, because the auth client must not be called again from inside this callback.
 sb.auth.onAuthStateChange((_, session) => { setTimeout(() => setUser(session?.user.id ?? '')) })
+
+const SYNC: Record<Kind, [label: string, text: string]> = {
+  off: ['', ''], linking: ['Syncing…', 'Checking your account.'], syncing: ['Syncing…', 'Sending and fetching the latest changes.'], synced: ['Synced', 'Saved to your account.'],
+  offline: ['Offline', "Your account can't be reached. Changes are saved here and will sync later."], problem: ['Sync problem', ''],
+  separate: ['Not synced', "The budget on this device isn't linked to this account. Nothing has been uploaded, and your entries are still saved here."],
+}
+/** What to show: a lapsed session while offline is still "offline", and an unlinked budget is "not synced" whatever the network does. */
+export function useSync() {
+  const { state, linked } = useLedger(), c = useCloud(), email = useEmail()
+  const kind: Kind = email === null && linked && !navigator.onLine ? 'offline' : email && state && !linked && c.kind !== 'linking' ? 'separate' : c.kind
+  return { email, kind, label: SYNC[kind][0], text: kind === 'problem' ? c.why! : SYNC[kind][1] }
+}

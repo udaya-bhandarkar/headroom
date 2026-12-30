@@ -52,7 +52,7 @@ const write = (f: (l: Local) => Local) => turn(async () => { const l = await tx(
 export const disk: Store = { read: () => tx(), update: async f => { await write(f) } }
 
 const refresh = () => turn(() => tx()).then(() => hooks.saved(), e => {
-  if (shown.state === undefined) show({ fail: `Your saved ledger couldn't be opened, and nothing has been changed. ${(e as Error)?.message ?? ''}` })
+  if (shown.state === undefined) show({ fail: `Your saved budget couldn't be opened, and nothing has been changed. ${(e as Error)?.message ?? ''}` })
 })
 tabs.onmessage = refresh
 refresh()
@@ -63,7 +63,7 @@ export function edit(next: State | null) {
   show({ state: next })
   write(l => ({ ...l, state: JSON.stringify(l.state) === JSON.stringify(prev) ? next : rebase(prev, next, l.state) })).then(
     () => { if (shown.fail) show({ fail: '' }); hooks.saved() },
-    () => show({ fail: "Your last change couldn't be saved in this browser. Download a backup from Settings before closing." }))
+    () => show({ fail: "Your last change couldn't be saved on this device. Download a backup from Account before closing." }))
 }
 /** Clears this browser only, and forgets any account it was linked to. */
 export const clear = () => disk.update(() => signedOut(null, '')).then(() => hooks.saved())

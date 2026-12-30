@@ -1,12 +1,14 @@
-# Ledger 2027
+# Headroom
 
-Local-first budget and expense tracker for 2027. Data lives in this browser's IndexedDB and, when signed in, syncs to an account.
+Local-first budget and expense tracker that shows what is safe to spend today. Data lives in this browser's IndexedDB and, when signed in, syncs to an account.
 
 - `npm run dev`: run locally
 - `npm run build`: static site in `dist/` (any static host works)
-- `npm test`: money engine tests
+- `npm test`: money engine and sync tests
 
-`src/engine.ts` holds all calculations, parsing and backup validation. The rest is interface.
+`src/engine.ts` holds all calculations, parsing and backup validation. The rest is interface: `shell.tsx` is the page frame, `ui.tsx` the shared pieces, and `views.tsx`, `dialogs.tsx` and `account.tsx` the screens. Colours live at the top of `src/style.css`.
+
+The browser storage names still say `ledger-2027`, the app's first name. Changing them would hide existing data.
 
 ## Accounts and sync (in progress)
 

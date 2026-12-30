@@ -1,86 +1,74 @@
-// Shared pieces, following the dashboard-design skill's patterns.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { localToday, monthDays, validDate } from './engine.ts'
-import { fmtDate } from './ctx.tsx'
+// The visual pieces every screen shares. None of them know about the budget itself.
+import { useEffect, useRef, type ReactNode } from 'react'
+import {
+  Banknote, ChevronLeft, ChevronRight, Coins, Gift, HeartPulse, House, Plane, Shapes, ShoppingBag, ShoppingBasket, Tag, Ticket, TrainFront, Tv, Utensils, X, Zap,
+} from 'lucide-react'
 
-const ICON = {
-  today: 'M8 2.5v1.5M8 12v1.5M2.5 8H4M12 8h1.5M4.1 4.1l1 1M10.9 10.9l1 1M11.9 4.1l-1 1M5.1 10.9l-1 1M8 5.6a2.4 2.4 0 100 4.8 2.4 2.4 0 000-4.8',
-  year: 'M2.5 12.5l3.5-4 2.5 2 5-6.5M2.5 14h11', budget: 'M2.5 4.5h11M2.5 8h7M2.5 11.5h9', transactions: 'M5 3v10M5 13l-2-2M5 13l2-2M11 13V3M11 3L9 5M11 3l2 2',
-  recurring: 'M3 7a5 5 0 018.8-2.2L13.5 6.500M13.500 3v3.500H10M13 9a5 5 0 01-8.800 2.200L2.500 9.500M2.500 13V9.500H6', goals: 'M4 14V2.500M4 3h8.500l-2 2.750 2 2.750H4',
-  review: 'M3 13V8.500M6.300 13V4M9.700 13V7M13 13V2.500', import: 'M8 2.500v7.500M8 10L5 7M8 10l3-3M3 13.500h10', settings: 'M2.500 5h6M12 5h1.500M2.500 11H4M7.500 11h6M10.250 3.250a1.750 1.750 0 100 3.500 1.750 1.750 0 000-3.500M5.750 9.250a1.750 1.750 0 100 3.500 1.750 1.750 0 000-3.500',
-  add: 'M8 3v10M3 8h10', more: 'M3 3h3.500v3.500H3zM9.500 3H13v3.500H9.500zM3 9.500h3.500V13H3zM9.500 9.500H13V13H9.500z', left: 'M10 3.500L5.500 8l4.500 4.500', right: 'M6 3.500L10.500 8 6 12.500',
+const LOOK: Record<string, [typeof Tag, string]> = {
+  housing: [House, '#8c5f2c'], utilities: [Zap, '#8a6a00'], groceries: [ShoppingBasket, '#2b8a57'], eating: [Utensils, '#d6511f'],
+  transport: [TrainFront, '#2b6fd6'], shopping: [ShoppingBag, '#0f7c86'], health: [HeartPulse, '#d12c62'], fun: [Ticket, '#a8328a'],
+  subs: [Tv, '#6a4bc4'], travel: [Plane, '#3a5f7d'], gifts: [Gift, '#a34a3d'], other: [Shapes, '#5b6785'], salary: [Banknote, '#1d7a4b'], otherinc: [Coins, '#1d7a4b'],
 }
-export type IconName = keyof typeof ICON
-export const Icon = ({ n, size = 16 }: { n: IconName; size?: number }) =>
-  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"><path d={ICON[n]} /></svg>
-
-/** One tooltip for the whole app: anything with data-tip. Shows on hover, tap and focus; hides on scroll and Escape. */
-export function Tooltip() {
-  const [t, setT] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null), ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const show = (e: Event) => {
-      const el = (e.target as Element).closest?.<HTMLElement>('[data-tip]')
-      if (!el || e.type === 'focusin' && !el.matches(':focus-visible')) return setT(null)
-      const b = el.getBoundingClientRect(), below = b.top < 80
-      setT({ text: el.dataset.tip!, x: b.left + b.width / 2, y: below ? b.bottom + 8 : b.top - 8, below })
-    }
-    const hide = () => setT(null), key = (e: KeyboardEvent) => { if (e.key === 'Escape') hide() }
-    document.addEventListener('pointerover', show); document.addEventListener('focusin', show); document.addEventListener('focusout', hide)
-    addEventListener('scroll', hide, true); addEventListener('keydown', key)
-    return () => { document.removeEventListener('pointerover', show); document.removeEventListener('focusin', show); document.removeEventListener('focusout', hide); removeEventListener('scroll', hide, true); removeEventListener('keydown', key) }
-  }, [])
-  // popover puts it in the top layer, above open dialogs.
-  useEffect(() => {
-    const el = ref.current!
-    if (!t) { if (el.matches(':popover-open')) el.hidePopover(); return }
-    if (!el.matches(':popover-open')) el.showPopover()
-    const w = el.offsetWidth
-    el.style.left = `${Math.min(innerWidth - w - 8, Math.max(8, t.x - w / 2))}px`
-    el.style.top = `${t.below ? t.y : t.y - el.offsetHeight}px`
-  }, [t])
-  return <div ref={ref} popover="manual" className="tooltip" role="tooltip">{t?.text}</div>
+export function Tile({ cat, chosen }: { cat: string; chosen?: boolean }) {
+  const [Icon, color] = LOOK[cat] ?? [Tag, '#4d5b9e']
+  return <span style={{ background: color }} className={`flex size-11 shrink-0 items-center justify-center rounded-[0.8125rem] text-white ${chosen ? 'ring-[2.5px] ring-action ring-offset-[2.5px] ring-offset-sheet' : ''}`}><Icon size={22} aria-hidden /></span>
 }
-export const Info = ({ children }: { children: string }) => <button type="button" className="info" data-tip={children} aria-label={children}>?</button>
 
-/** Target tile: value, goal and what is left, with a tick bar. No bar when there is no target. */
-export function Tile({ label, right, value, of, pct, mark, left, end, tone = '', tip }: { label: string; right?: string; value: string; of?: string; pct?: number; mark?: number; left?: ReactNode; end?: ReactNode; tone?: string; tip?: string }) {
-  return <section className={`tile ${tone}`}><div className="tlabel"><h2>{label}{tip && <Info>{tip}</Info>}</h2>{right && <span>{right}</span>}</div>
-    <div className="tcard"><p className="tnum"><b>{value}</b>{of && <span>{of}</span>}</p>
-      {pct !== undefined && <div className="ticks"><i style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />{mark !== undefined && <em style={{ left: `${mark}%` }} />}</div>}
-      <p className="tfoot"><span>{left}</span><b>{end}</b></p></div></section>
+/** The space between what is spent and the limit above it. */
+export const Mark = ({ className }: { className?: string }) =>
+  <svg viewBox="0 0 1024 1024" className={className} aria-hidden><rect width="1024" height="1024" fill="#2149c4" /><rect x="232" y="236" width="560" height="104" rx="52" fill="#ffc46b" /><path d="M232 788V716a280 280 0 0 1 560 0v72Z" fill="#fff" /></svg>
+
+/** A label between a pair of arrows. */
+export function Stepper({ text, unit, onStep, atStart, atEnd }: { text: string; unit: string; onStep: (n: number) => void; atStart?: boolean; atEnd?: boolean }) {
+  const arrow = 'flex size-11 items-center justify-center rounded-full disabled:opacity-30'
+  return <div className="flex items-center justify-between lg:w-80">
+    <button type="button" aria-label={`Previous ${unit}`} disabled={atStart} onClick={() => onStep(-1)} className={`-ml-3 ${arrow}`}><ChevronLeft aria-hidden /></button>
+    <p aria-live="polite" className="text-lg font-semibold">{text}</p>
+    <button type="button" aria-label={`Next ${unit}`} disabled={atEnd} onClick={() => onStep(1)} className={`-mr-3 ${arrow}`}><ChevronRight aria-hidden /></button>
+  </div>
 }
-export type Stat = { label: string; value: string; sub?: string; bad?: boolean; tip?: string }
-export const Stats = ({ items }: { items: Stat[] }) => <dl className="stats">{items.map(x => <div key={x.label}><dt>{x.label}{x.tip && <Info>{x.tip}</Info>}</dt><dd className={x.bad ? 'bad' : ''}>{x.value}</dd>{x.sub && <dd className="sub">{x.sub}</dd>}</div>)}</dl>
-export const Card = ({ title, side, children, className = '' }: { title: string; side?: ReactNode; children: ReactNode; className?: string }) =>
-  <section className={`card ${className}`}><header><h2>{title}</h2>{side}</header>{children}</section>
 
-/** Date field with a calm month calendar instead of the browser's own. */
-export function DateField({ id, value, onChange, min = '2020-01-01', max = '2060-12-31', label, optional }: { id: string; value: string; onChange: (v: string) => void; min?: string; max?: string; label: string; optional?: boolean }) {
-  const pop = useRef<HTMLDivElement>(null), btn = useRef<HTMLButtonElement>(null), seed = validDate(value) ? value : localToday() < min ? min : localToday() > max ? max : localToday()
-  const [ym, setYm] = useState([+seed.slice(0, 4), +seed.slice(5, 7) - 1]), [y, m] = ym
-  const days = monthDays(y * 12 + m), lead = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7
-  const at = (d: number) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-  const step = (n: number) => { const t = y * 12 + m + n; setYm([Math.floor(t / 12), t % 12]) }
-  const pick = (v: string) => { onChange(v); pop.current!.hidePopover(); btn.current!.focus() }
-  const open = () => {
-    setYm([+seed.slice(0, 4), +seed.slice(5, 7) - 1]); const p = pop.current!, b = btn.current!.getBoundingClientRect(); p.showPopover()
-    if (innerWidth > 600) { p.style.left = `${Math.min(innerWidth - 300, Math.max(8, b.left))}px`; p.style.top = `${b.bottom + 356 > innerHeight ? Math.max(8, b.top - 352) : b.bottom + 6}px` } else p.style.left = p.style.top = ''
-    setTimeout(() => (p.querySelector<HTMLElement>('[aria-pressed=true]') ?? p.querySelector<HTMLElement>('.cal button:enabled'))?.focus())
-  }
-  const move = (e: React.KeyboardEvent) => {
-    const n = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key], d = +((e.target as HTMLElement).dataset.d ?? 0)
-    if (!n || !d) return
-    e.preventDefault(); const to = d + n
-    if (to >= 1 && to <= days) return pop.current!.querySelector<HTMLElement>(`[data-d="${to}"]`)?.focus()
-    const prev = new Date(Date.UTC(y, m, 0)).getUTCDate(), goal = to < 1 ? prev + to : to - days
-    step(to < 1 ? -1 : 1); setTimeout(() => pop.current!.querySelector<HTMLElement>(`[data-d="${goal}"]`)?.focus())
-  }
-  return <div className="field"><span id={`${id}-l`}>{label}</span>
-    <button type="button" id={id} ref={btn} className="date" aria-labelledby={`${id}-l ${id}`} aria-haspopup="dialog" onClick={open}>{validDate(value) ? fmtDate(value, { day: 'numeric', month: 'short', year: 'numeric' }) : optional ? 'None' : 'Choose'}</button>
-    <div ref={pop} popover="auto" className="calpop" role="dialog" aria-label={label} onKeyDown={move}>
-      <div className="calhead"><button type="button" className="icon" aria-label="Previous month" onClick={() => step(-1)}><Icon n="left" /></button><b aria-live="polite">{fmtDate(at(1), { month: 'long', year: 'numeric' })}</b><button type="button" className="icon" aria-label="Next month" onClick={() => step(1)}><Icon n="right" /></button></div>
-      <div className="cal">{[4, 5, 6, 7, 8, 9, 10].map(d => <span key={d}>{fmtDate(`2027-01-${String(d).padStart(2, '0')}`, { weekday: 'narrow' })}</span>)}
-        {Array.from({ length: days }, (_, i) => { const v = at(i + 1); return <button type="button" key={v} data-d={i + 1} style={i ? undefined : { gridColumnStart: lead + 1 }} disabled={v < min || v > max} className={v === localToday() ? 'is-today' : ''} aria-pressed={v === value} aria-label={fmtDate(v, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} onClick={() => pick(v)}>{i + 1}</button> })}</div>
-      {optional && value && <button type="button" className="clear" onClick={() => pick('')}>Remove date</button>}
-    </div></div>
+/** One line of a list. With `onFile` a tap chooses a file; with neither handler it is plain text. */
+export function Row({ lead, title, detail, value, sub, chevron, danger, onClick, onFile, accept }: {
+  lead?: ReactNode; title: string; detail?: ReactNode; value?: ReactNode; sub?: ReactNode; chevron?: boolean; danger?: boolean; onClick?: () => void; onFile?: (f: File) => void; accept?: string
+}) {
+  const inside = <>{lead}
+    <span className="flex min-h-16 min-w-0 flex-1 items-center justify-between gap-4 border-b border-line py-2 group-last:border-0">
+      <span className={`min-w-0 text-[1.0625rem] leading-snug font-medium break-words ${danger ? 'text-warn' : ''}`}>{title}{detail && <span className="block text-[0.9375rem] font-normal text-quiet">{detail}</span>}</span>
+      <span className="flex shrink-0 items-center gap-1 text-right text-lg leading-snug font-semibold"><span>{value}{sub && <span className="block text-[0.9375rem] font-normal text-quiet">{sub}</span>}</span>
+        {chevron && <ChevronRight size={20} aria-hidden className="text-quiet" />}</span></span></>
+  const look = 'flex w-full items-center gap-3.5 rounded-lg text-left'
+  return <li className="group">{onClick ? <button type="button" onClick={onClick} className={look}>{inside}</button>
+    : onFile ? <label className={`${look} has-[:focus-visible]:outline-2`}>{inside}<input type="file" accept={accept} className="sr-only" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f) }} /></label>
+    : <div className={look}>{inside}</div>}</li>
+}
+export const Bar = ({ value, max }: { value: number; max: number }) =>
+  <span className="block h-1.5 overflow-hidden rounded-full bg-key-down"><span className={`block h-full rounded-full transition-[width] duration-300 ${value > max ? 'bg-warn' : 'bg-action'}`} style={{ width: `${max > 0 ? Math.min(100, value / max * 100) : value > 0 ? 100 : 0}%` }} /></span>
+export const H2 = ({ children, side }: { children: ReactNode; side?: ReactNode }) =>
+  <div className="flex items-baseline justify-between gap-4 pb-1"><h2 className="text-[1.0625rem] font-semibold">{children}</h2>{side && <span className="text-[0.9375rem] text-quiet">{side}</span>}</div>
+export const Empty = ({ title, children }: { title: string; children?: ReactNode }) =>
+  <div className="py-10 text-center"><p className="text-lg font-semibold">{title}</p><p className="mx-auto mt-1 max-w-72 text-[1.0625rem] text-quiet">{children}</p></div>
+export const Err = ({ children }: { children?: string }) => children ? <p className="bad" role="alert">{children}</p> : null
+export const Field = ({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) => <label className={`label ${className}`}>{label}{children}</label>
+
+/** Two or more choices, one of them on. */
+export function Pick<T extends string>({ label, value, options, onChange, night }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; night?: boolean }) {
+  return <div role="group" aria-label={label} className={`flex rounded-full p-0.5 ${night ? 'bg-dusk' : 'bg-key-down'}`}>{options.map(([v, name]) =>
+    <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)} className={`h-11 flex-1 rounded-full px-4 text-base font-medium ${v === value ? 'bg-white text-night' : night ? 'text-white' : 'text-quiet'}`}>{name}</button>)}</div>
+}
+
+/** Opens on top of everything and keeps focus inside. A sheet from the bottom on a phone, a card on a laptop. */
+export function Dialog({ label, onClose, className, children, onKeyDown }: { label: string; onClose: () => void; className: string; children: ReactNode; onKeyDown?: (e: KeyboardEvent) => void }) {
+  const ref = useRef<HTMLDialogElement>(null), keys = useRef(onKeyDown)
+  keys.current = onKeyDown
+  // On the document, because focus leaves the dialog when the button just pressed goes away.
+  useEffect(() => { const f = (e: KeyboardEvent) => keys.current?.(e); document.addEventListener('keydown', f); return () => document.removeEventListener('keydown', f) }, [])
+  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); if (!d.querySelector('[autofocus]:focus, input:focus')) d.focus(); return () => d.close() }, [])
+  return <dialog ref={ref} tabIndex={-1} aria-label={label} className={`text-ink outline-none ${className}`} onCancel={e => { if (e.target !== ref.current) return; e.preventDefault(); onClose() }} onMouseDown={e => { if (e.target === ref.current) onClose() }}>{children}</dialog>
+}
+export function Sheet({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  return <Dialog label={title} onClose={onClose} className={`mt-auto max-h-[92dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-[1.75rem] bg-sheet shadow-sheet backdrop:bg-night/70 lg:m-auto lg:rounded-[1.75rem] ${wide ? 'lg:max-w-3xl' : 'lg:max-w-md'}`}>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-6 pt-4 pb-[max(env(safe-area-inset-bottom),1.5rem)]">
+      <header className="flex items-center justify-between"><h2 className="text-xl font-semibold">{title}</h2><button type="button" aria-label="Close" onClick={onClose} className="-mr-3 flex size-11 items-center justify-center text-quiet"><X size={24} aria-hidden /></button></header>
+      {children}</div></Dialog>
 }

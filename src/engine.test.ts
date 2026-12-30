@@ -97,21 +97,18 @@ test('amounts', () => {
   for (const [a, b] of t) assert.equal(e.parseAmount(a), b, a)
   assert.equal(e.parseAmount('1,200', 0), 1200)
 })
-test('quick add', () => {
-  const s = base(), q = (t: string, st = s) => { const r = e.parseQuick(t, st, '2027-03-17'); return [r.amount, r.date, r.cat, r.note, r.dateError] }
-  eq(q('12.50 lunch yesterday'), [1250, '2027-03-16', 'eating', 'lunch', false])
-  eq(q('lunch 12 on monday'), [1200, '2027-03-15', 'eating', 'lunch', false])
-  eq(q('12 mar 45 shoes'), [4500, '2027-03-12', 'shopping', 'shoes', false])
-  eq(q('20 market stall'), [2000, '2027-03-17', 'other', 'market stall', false])
-  eq(q('4.20 mar 3 bus'), [420, '2027-03-03', 'transport', 'bus', false])
-  eq(q('+500 bonus'), [50000, '2027-03-17', 'otherinc', 'bonus', false])
-  eq(q('1,200 rent 1/3'), [120000, '2027-03-01', 'housing', 'rent', false])
-  eq(q('1,200 rent 3/1', { ...s, currency: 'USD' }), [120000, '2027-03-01', 'housing', 'rent', false])
-  eq(q('9 pen #shop'), [900, '2027-03-17', 'shopping', 'pen', false])
-  eq(q('7up £2'), [200, '2027-03-17', 'other', '7up', false])
-  assert.equal(q('5 tea 31 feb')[4], true); eq(q('5 tea 2026-12-30').slice(1, 2), ['2026-12-30']); assert.equal(q('5 tea 1999-12-30')[4], true)
-  assert.equal(q('lunch')[0], null)
-  assert.equal(e.parseQuick('9 cab 28 dec', s, '2028-01-03').date, '2027-12-28'); assert.equal(e.parseQuick('9 cab 3 jan', s, '2027-12-30').date, '2028-01-03')
+test('an entry that repeats is recorded once, then follows by itself', () => {
+  const s = e.addRepeating(base({ tx: [tx({ id: 'a', note: 'old' })] }), tx({ id: 'a', date: '2027-01-20', note: 'Gym', cat: 'health' }), 'monthly', '2027-03-05')
+  eq(s.tx.map(t => t.date), ['2027-01-20', '2027-02-20']); assert.equal(s.recs[0].through, '2027-03-05')
+  eq(e.autopost(s, '2027-03-20').tx.length, 3)
+  const later = e.addRepeating(base(), tx({ date: '2027-04-01' }), 'weekly', '2027-03-05'); assert.equal(later.tx.length, 0)
+  eq(e.autopost(later, '2027-04-08').tx.map(t => t.date), ['2027-04-01', '2027-04-08'])
+  const early = e.addRepeating(base(), tx({ date: '2026-12-20' }), 'monthly', '2027-01-21'); eq(early.tx.map(t => t.date), ['2026-12-20', '2027-01-20'])
+})
+test('everyday spending leaves out rent and utilities', () => {
+  const cats = e.defaultCats(); for (const c of cats) if (c.kind === 'expense') c.limits = Array(12).fill(100)
+  const s = base({ cats, tx: [tx({ cat: 'housing', date: '2027-01-02' }), tx({ amount: 5, date: '2027-01-02' }), tx({ amount: 7, date: '2027-01-04' }), tx({ amount: 9, date: '2026-12-31' })] })
+  eq(e.everyday(s, JAN, 4), { upTo: [0, 5, 5, 12], budget: 1000 })
 })
 test('csv: quoting, mapping, duplicates matched one to one', () => {
   const rows = e.parseCsv('\ufeffDate,Description,Amount\r\n17/03/2027,"Cafe, ""Nero""",-3.50\r\n17/03/2027,Cafe,-3.50\r\n01/03/2027,Rent,-1000.00\r\n31/12/2026,Last year,-1\r\n31/12/1999,Old,-1\r\nx,y,z\r\n')
@@ -130,7 +127,7 @@ test('export neutralises formulas; backup round-trips and rejects junk', () => {
   const dated = { ...s, cats: s.cats.map(c => c.id === 'gifts' ? e.setLimit(e.setLimit(c, JAN + 14, 700, true), JAN + 2, 5, false) : c) }
   eq(e.validate(JSON.parse(JSON.stringify(dated))), dated)
   for (const from of [{ '2027-13': 1 }, { '2027-01': 1.5 }, [1], null]) assert.throws(() => e.validate({ ...s, cats: s.cats.map(c => ({ ...c, from })) }), /limit/)
-  assert.throws(() => e.validate({ v: 1 }), /not a Ledger/)
+  assert.throws(() => e.validate({ v: 1 }), /not a Headroom/)
   assert.throws(() => e.validate({ ...s, tx: [tx({ amount: 1.5 })] }), /amount/)
   assert.throws(() => e.validate({ ...s, tx: [tx({ cat: 'zz' })] }), /category/)
 })

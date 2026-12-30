@@ -43,8 +43,8 @@ export const digitsOf = (cur: string) => new Intl.NumberFormat('en', { style: 'c
 const C = (id: string, name: string, kind: Kind = 'expense'): Cat => ({ id, name, kind, rollover: false, limits: Array(12).fill(0) })
 export const defaultCats = (): Cat[] => [
   C('housing', 'Housing'), C('utilities', 'Utilities'), C('groceries', 'Groceries'), C('eating', 'Eating out'),
-  C('transport', 'Transport'), C('shopping', 'Shopping'), C('health', 'Health'), C('fun', 'Entertainment'),
-  C('subs', 'Subscriptions'), C('travel', 'Travel'), C('gifts', 'Gifts'), C('other', 'Everything else'),
+  C('transport', 'Transport'), C('shopping', 'Shopping'), C('health', 'Health'), C('fun', 'Fun'),
+  C('subs', 'Subscriptions'), C('travel', 'Travel'), C('gifts', 'Gifts'), C('other', 'Other'),
   C('salary', 'Salary', 'income'), C('otherinc', 'Other income', 'income'),
 ]
 export const FIXED_CATS = ['other', 'otherinc']
@@ -106,6 +106,12 @@ export function autopost(s: State, today: string): State {
   })
   return changed ? { ...s, recs, tx: [...s.tx, ...tx] } : s
 }
+/** Adds an entry that repeats. If its date has come it is recorded now, and later dates record themselves as they arrive. */
+export function addRepeating(s: State, t: Tx, freq: Freq, today: string): State {
+  const id = uid(), come = t.date <= today, others = s.tx.filter(x => x.id !== t.id)
+  const rec: Rec = { id, name: t.note.slice(0, 80), amount: t.amount, cat: t.cat, freq, start: t.date, through: come ? t.date : today }
+  return autopost({ ...s, recs: [...s.recs, rec], tx: come ? [...others, { ...t, rec: id }] : others }, today)
+}
 /** What it costs over the twelve months from today. */
 export const yearlyCost = (r: Rec, today: string) => r.amount * occurrences(r, shift(today, 364)).filter(d => d >= today).length
 
@@ -124,6 +130,16 @@ export function carry(s: State, c: Cat, m: number, t = totals(s)): number {
   let n = 0
   if (c.rollover) for (let i = monthOf(s.start); i < m; i++) n += limitFor(c, i) - t(c.id, i)
   return n
+}
+
+/** Rent and utilities arrive as bills, so the everyday line leaves them out. */
+export const isEveryday = (c: Cat) => c.kind === 'expense' && c.id !== 'housing' && c.id !== 'utilities'
+/** Everyday spending so far after each of the first `days` days of a month, and the budget it comes out of. */
+export function everyday(s: State, m: number, days: number) {
+  const cats = s.cats.filter(isEveryday), ids = new Set(cats.map(c => c.id)), first = monthStart(m), upTo = Array<number>(days).fill(0)
+  for (const x of s.tx) { const i = idx(x.date) - first; if (i >= 0 && i < days && ids.has(x.cat)) upTo[i] += x.amount }
+  for (let i = 1; i < days; i++) upTo[i] += upTo[i - 1]
+  return { upTo, budget: sum(cats.map(c => limitFor(c, m) + carry(s, c, m))) }
 }
 
 // ---------- goals ----------
@@ -208,7 +224,7 @@ export function project(s: State, today: string, year = yearOf(activeDay(s, toda
     return { at, days, plan, actual, forecast: Math.round(actual + range(planned) + range(flex)), income: inc + range(planIn) }
   })
   const cut = (a: number[]) => a.slice(first - lo), days = stop - first
-  return { year, first, days, now: Math.min(days - 1, Math.max(-1, idx(today) - first)), spend: cut(spend), planned: cut(planned), balance: cut(balance), due, months,
+  return { year, first, days, before: first > lo ? balance[first - lo - 1] : s.opening, now: Math.min(days - 1, Math.max(-1, idx(today) - first)), spend: cut(spend), planned: cut(planned), balance: cut(balance), due, months,
     yearEnd: Math.round(balance[size - 1]), inGoals: toSave + sum(s.goals.map(g => g.initial + sum(g.saves.filter(x => x.date <= last).map(x => x.amount)))) }
 }
 export type Projection = ReturnType<typeof project>
@@ -234,7 +250,6 @@ const mk = (y: number, m: number, d: number) => {
   return validDate(v) ? v : null
 }
 const fullYear = (y: string) => y.length === 2 ? 2000 + +y : +y
-const WEEK = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 
 const WORDS: Record<string, string> = {
   housing: 'rent mortgage landlord council', utilities: 'electric electricity gas water broadband internet wifi energy phone mobile',
@@ -256,52 +271,6 @@ export function guessCat(s: State, note: string, kind?: Kind): string {
     for (const [id, list] of Object.entries(WORDS)) if (has(id) && list.split(' ').some(w => words.has(w))) return id
   }
   return kind === 'income' ? 'otherinc' : 'other'
-}
-
-export type Quick = { amount: number | null; date: string; cat: string; note: string; dateError: boolean }
-export function parseQuick(text: string, s: State, today: string): Quick {
-  let rest = ` ${text} `, date: string | null = null, bad = false
-  const base = activeDay(s, today), usd = s.currency === 'USD'
-  // No year given: the one that puts the date nearest to today, so "28 dec" in January is last month.
-  const near = (m: number, d: number) => [-1, 0, 1].map(n => mk(yearOf(base) + n, m, d)).filter(x => x !== null)
-    .find(x => Math.abs(idx(x) - idx(base)) <= 183) ?? null
-  const take = (re: RegExp, f: (m: RegExpMatchArray) => string | null) => {
-    if (date || bad) return
-    const m = rest.match(re)
-    if (!m) return
-    const d = f(m)
-    if (d) date = d; else bad = true
-    rest = rest.replace(m[0], ' ')
-  }
-  const dm = () => take(new RegExp(`(?<![\\d.,£$€₹])\\b([0-3]?\\d)(?:st|nd|rd|th)?\\s+(${MON})\\b`, 'i'), m => near(monNum(m[2]), +m[1]))
-  const md = () => take(new RegExp(`\\b(${MON})\\s+([0-3]?\\d)(?:st|nd|rd|th)?\\b(?![.,]\\d)`, 'i'), m => near(monNum(m[1]), +m[2]))
-  take(/\b(\d{4})-(\d\d)-(\d\d)\b/, m => mk(+m[1], +m[2], +m[3]))
-  take(/(?<!\d)(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d\d))?(?!\d)/, m => {
-    const [mo, d] = usd ? [+m[1], +m[2]] : [+m[2], +m[1]]
-    return m[3] ? mk(fullYear(m[3]), mo, d) : near(mo, d)
-  })
-  if (usd) { md(); dm() } else { dm(); md() }
-  take(/\b(\d{1,3}) days? ago\b/i, m => shift(base, -m[1]))
-  take(/\byesterday\b/i, () => shift(base, -1))
-  take(/\btomorrow\b/i, () => shift(base, 1))
-  take(/\btoday\b/i, () => base)
-  take(/\b(?:last |on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i, m =>
-    shift(base, -((new Date(base).getUTCDay() - WEEK.indexOf(m[1].toLowerCase()) + 7) % 7)))
-
-  let amount: number | null = null, plus = false
-  const num = rest.match(/(\+?)\s*[£$€₹]\s*(\d[\d.,]*)/) ?? rest.match(/(\+?)(?<![\w.])(\d[\d,]*[.,]\d{1,2})(?!\w)/) ?? rest.match(/(\+?)(?<![\w.])(\d[\d,]*)(?![\w%])/)
-  if (num) {
-    amount = parseAmount(num[2].replace(/[.,]$/, ''), digitsOf(s.currency)); plus = !!num[1]
-    rest = rest.replace(num[0], ' ')
-  }
-  let cat = ''
-  const tag = rest.match(/#([\w-]+)/)
-  if (tag) {
-    const hit = s.cats.find(c => c.name.toLowerCase().replace(/\s/g, '').startsWith(tag[1].toLowerCase()) || c.id === tag[1].toLowerCase())
-    if (hit) { cat = hit.id; rest = rest.replace(tag[0], ' ') }
-  }
-  const note = rest.replace(/\s+/g, ' ').trim()
-  return { amount: amount || null, date: date ?? base, cat: cat || guessCat(s, note, plus ? 'income' : undefined), note, dateError: bad || !inRange(date ?? base) }
 }
 
 // ---------- CSV ----------
@@ -389,7 +358,7 @@ export function toCsv(s: State): string {
 /** Checks a restored file field by field and returns a clean copy; throws a readable error. */
 export function validate(x: any): State {
   const bad = (w: string): never => { throw new Error(`This backup can't be read: ${w}.`) }
-  if (!x || x.v !== 1 || ![x.cats, x.tx, x.recs, x.goals].every(Array.isArray)) bad('it is not a Ledger backup')
+  if (!x || x.v !== 1 || ![x.cats, x.tx, x.recs, x.goals].every(Array.isArray)) bad('it is not a Headroom backup')
   const str = (v: unknown, w: string) => typeof v === 'string' ? v : bad(w)
   const int = (v: unknown, w: string, min = 0) => Number.isSafeInteger(v) && (v as number) >= min ? v as number : bad(w)
   const day = (v: unknown, w: string, y = true) => validDate(v) && (!y || inRange(v)) ? v : bad(w)
