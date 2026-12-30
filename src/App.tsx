@@ -30,9 +30,12 @@ export function App() {
 
   const open = useCallback((d: Dialog | null) => setDlg(d && { d, n: Date.now() }), [])
   useEffect(() => { returned.then(r => {
-    if (r === 'in') setToast({ msg: "You're signed in", n: Date.now() })
+    if (r === 'in') { setToast({ msg: "You're signed in", n: Date.now() }); setOffer(true) }
     if (r === 'failed') open({ k: 'account', failed: true })
   }) }, [open])
+  // Just signed in with a ledger already here: offer to move it, once. After that it waits behind the status button.
+  const [offer, setOffer] = useState(false)
+  useEffect(() => { if (offer && cloud.kind === 'separate') { setOffer(false); open({ k: 'account' }) } }, [offer, cloud.kind, open])
   const go = useCallback((r: Route) => { location.hash = r }, [])
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
@@ -48,7 +51,9 @@ export function App() {
   if (mine === undefined) return null
   // Find out what the account holds before offering to start a new ledger.
   if (!s && (cloud.kind === 'linking' || back && email === undefined)) return <main className="setup"><p className="checking" role="status">Checking your account…</p></main>
-  if (!s || !p) return <Setup today={real} linked={!!email && !!linked} done={n => { setDlg(null); edit(n); navigator.storage?.persist?.(); setMonth(monthOf(clampDate(real))) }} sample={c => { setDlg(null); setDemo(sampleState(c)); setMonth(monthOf(SAMPLE_TODAY)); location.hash = 'today' }} />
+  const account = dlg?.d.k === 'account' && <AccountDialog key={dlg.n} failed={dlg.d.failed} done={dlg.d.done} />
+  // No ledger yet, so only the parts of the context the account screen needs.
+  if (!s || !p) return <AppCtx.Provider value={{ open, today } as Ctx}><Setup today={real} linked={!!email && !!linked} done={n => { setDlg(null); edit(n); navigator.storage?.persist?.(); setMonth(monthOf(clampDate(real))) }} sample={c => { setDlg(null); setDemo(sampleState(c)); setMonth(monthOf(SAMPLE_TODAY)); location.hash = 'today' }} />{account}</AppCtx.Provider>
 
   const ctx: Ctx = {
     s, today, sample, p, open, go, month, setMonth,
@@ -72,7 +77,7 @@ export function App() {
       <a href="#transactions" aria-current={route === 'transactions' ? 'page' : undefined}><Icon n="transactions" size={20} />Entries</a><button aria-current={/year|recurring|goals|review/.test(route) ? 'page' : undefined} onClick={() => open({ k: 'more' })}><Icon n="more" size={20} />Menu</button></nav>
     <div className="toast" role="status">{toast && <div key={toast.n}><span>{toast.msg}</span>{toast.undo && <button onClick={() => { const n = rebase(...toast.undo!, live.current); if (n) put(n); setToast(null) }}>Undo</button>}</div>}</div>
     {d && <div key={dlg!.n}>{d.k === 'tx' ? <TxDialog id={d.id} date={d.date} /> : d.k === 'day' ? <DayDialog date={d.date} /> : d.k === 'cat' ? <CatDialog id={d.id} /> : d.k === 'rec' ? <RecDialog rec={d.rec} /> : d.k === 'goal' ? <GoalDialog goal={d.goal} />
-      : d.k === 'save' ? <SaveDialog goal={d.goal} /> : d.k === 'import' ? <ImportDialog /> : d.k === 'settings' ? <SettingsDialog /> : d.k === 'account' ? <AccountDialog failed={d.failed} /> : <MoreDialog />}</div>}
+      : d.k === 'save' ? <SaveDialog goal={d.goal} /> : d.k === 'import' ? <ImportDialog /> : d.k === 'settings' ? <SettingsDialog /> : d.k === 'account' ? account : <MoreDialog />}</div>}
     <Tooltip />
   </AppCtx.Provider>
 }

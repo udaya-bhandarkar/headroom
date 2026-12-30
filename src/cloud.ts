@@ -1,8 +1,9 @@
 // Runs sync for the signed-in person and says how it is going.
 import { useSyncExternalStore } from 'react'
 import { sb } from './auth.ts'
+import type { State } from './engine.ts'
 import { disk, hooks } from './store.ts'
-import { changes, erase, link, sync, type Api, type Change, type Row } from './sync.ts'
+import { adopt, changes, erase, forget, link, peek, signedOut, sync, type Api, type Change, type Local, type Row } from './sync.ts'
 
 /** linking: first contact, before we know what the account holds. separate: the ledger here isn't this account's. */
 type Kind = 'off' | 'linking' | 'syncing' | 'synced' | 'offline' | 'problem' | 'separate'
@@ -33,7 +34,7 @@ function trouble(e: unknown): Cloud {
   const { status, code, message } = e as { status?: number; code?: string; message?: string }
   if (!navigator.onLine || status === 0 || (status ?? 0) >= 500) return { kind: 'offline' }
   console.error('Sync failed', code, message)
-  return { kind: 'problem', why: status === 401 ? 'Your sign-in has expired. Sign in again to carry on syncing.' : code === '54000' ? 'This ledger has reached its size limit.'
+  return { kind: 'problem', why: status === 401 ? 'Your sign-in has expired. Sign in again to carry on syncing.' : code === '23503' ? 'This account no longer exists. Your ledger is safe in this browser.' : code === '54000' ? 'This ledger has reached its size limit.'
     : code === '23514' ? "An entry wasn't accepted by the server. Your ledger is safe in this browser; download a backup from Settings." : 'Something went wrong while syncing. Your ledger is safe in this browser.' }
 }
 
@@ -85,6 +86,65 @@ export async function eraseEverywhere(): Promise<string> {
   try { await alone(async () => { if ((await disk.read()).user !== me) throw Error('not linked'); await erase(apiFor(me), disk) }); return '' }
   catch (e) { const t = trouble(e); return t.kind === 'offline' ? "Your account can't be reached, so nothing was erased. Try again when you're online." : `The ledger wasn't erased. ${t.why}` }
   finally { soon() }
+}
+
+/** What the account holds, for someone choosing what to do with the ledger already in this browser. */
+export const accountLedger = () => peek(apiFor(user), user)
+/** Links this browser, keeping one ledger. Returns what to tell the person if nothing was changed. */
+export async function chooseLedger(keep: 'browser' | 'account', shown: { here: State; account: Local }): Promise<string> {
+  try {
+    if (shown.account.user !== user) return 'A different account is signed in now. Nothing was changed.'
+    return await alone(() => adopt(apiFor(user), disk, keep, shown)) ? '' : 'One of these ledgers has just changed, so nothing was done. Check them again.'
+  } catch (e) { const t = trouble(e); return t.kind === 'offline' ? "Your account can't be reached, so nothing was changed. Try again when you're online." : `Nothing was changed. ${t.why}` }
+  finally { soon(0) }
+}
+
+const OFFLINE = "Your account can't be reached, so nothing was changed. Try again when you're online."
+const why = (e: unknown) => { const t = trouble(e); return t.kind === 'offline' ? OFFLINE : `That didn't work. ${t.why}` }
+/** Signs out here only; other devices stay signed in. This works offline, but the server is told only if it can be reached. */
+async function signOut() { await sb.auth.signOut({ scope: 'local' }); setUser('') }
+
+/** Signs out, optionally taking the ledger off this browser too. Returns what to tell the person if it couldn't. */
+export async function leave(remove: boolean): Promise<string> {
+  const me = user
+  try {
+    return await alone(async () => {
+      if (remove) {
+        if ((await disk.read()).user !== me) return "This browser's ledger isn't in your account, so it can't be removed safely."
+        await sync(apiFor(me), disk)
+        if (changes(await disk.read()).length) return 'Your latest changes are still being saved. Try again in a moment.'
+      }
+      await signOut()
+      return !remove || await forget(disk) ? '' : "You're signed out, but a change made just now isn't in your account yet, so the ledger was kept in this browser."
+    })
+  } catch (e) { return why(e) }
+}
+/** Everything the account holds: the profile Google shared, and the ledger. The file also restores as a backup. */
+export async function accountData(): Promise<{ data?: object; err?: string }> {
+  const me = user
+  try {
+    return await alone(async () => {
+      if ((await disk.read()).user === me) await sync(apiFor(me), disk) // so the latest changes are in it
+      const { data, error } = await sb.auth.getUser()
+      if (error) throw error
+      return { data: { ...(await peek(apiFor(me), me)).state, account: data.user } }
+    })
+  } catch (e) { return { err: why(e) } }
+}
+/** Deletes the account and all it holds. The ledger in this browser stays, no longer linked, unless `remove`. */
+export async function deleteAccount(remove: boolean): Promise<string> {
+  const me = user
+  try {
+    await alone(async () => {
+      const { data: { session } } = await sb.auth.getSession()
+      if (session?.user.id !== me) throw Object.assign(Error('signed out'), { status: session ? 401 : 0 })
+      const { error, status } = await sb.rpc('delete_account')
+      if (error) throw Object.assign(Error(error.message), { status, code: error.code })
+      await signOut()
+      await disk.update(l => remove ? signedOut(null, '') : l.user === me ? signedOut(l.state, '') : l)
+    })
+    return ''
+  } catch (e) { return why(e) }
 }
 
 // Deferred, because the auth client must not be called again from inside this callback.

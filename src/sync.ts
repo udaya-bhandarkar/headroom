@@ -115,21 +115,46 @@ export async function sync(api: Api, store: Store) {
   await pull(api, store)
   await push(api, store, changes(await store.read()))
 }
+/** Everything the account holds, without touching this browser. */
+export async function peek(api: Api, user: string): Promise<Local> {
+  let fresh = signedOut(null, user)
+  await pull(api, { read: async () => fresh, update: async f => { fresh = f(fresh) } })
+  return fresh
+}
 /** Connects an empty browser to the account and loads what is there. Never touches a ledger already here: returns false. */
 export async function link(api: Api, store: Store, user: string): Promise<boolean> {
   const l = await store.read()
   if (l.user === user) return true
   if (l.state) return false
-  let fresh = signedOut(null, user)
-  await pull(api, { read: async () => fresh, update: async f => { fresh = f(fresh) } })
+  const fresh = await peek(api, user)
   await store.update(d => d.state || d.user === user ? d : fresh)
   return (await store.read()).user === user
+}
+export const sameLedger = (a: State | null, b: State | null) => canon([...toRecords(a).values()]) === canon([...toRecords(b).values()])
+/** Links a browser that already has a ledger, keeping either that one or the account's. `shown` is what the person
+ * was looking at when they chose: if either ledger has changed since, nothing happens and this returns false. */
+export async function adopt(api: Api, store: Store, keep: 'browser' | 'account', shown: { here: State; account: Local }): Promise<boolean> {
+  const { user, cursor } = shown.account, now = await peek(api, user)
+  if (now.cursor !== cursor) return false
+  let done = false
+  await store.update(d => {
+    done = d.user !== user && sameLedger(d.state, shown.here)
+    // Keeping this browser's: with the account's copy as the base, the next sync sends exactly the differences.
+    return done ? { ...now, state: keep === 'browser' ? d.state : now.state } : d
+  })
+  return done
 }
 /** Erases the ledger from the account and here. The local copy goes last: if this stops halfway, the next sync restores it all. */
 export async function erase(api: Api, store: Store) {
   await pull(api, store)
   await push(api, store, eraseAll((await store.read()).base))
   await store.update(l => ({ ...l, state: null }))
+}
+/** Removes the ledger from this browser, unless something in it hasn't reached the account. */
+export async function forget(store: Store): Promise<boolean> {
+  let gone = false
+  await store.update(l => { gone = !changes(l).length; return gone ? signedOut(null, '') : l })
+  return gone
 }
 /** Deletes every synced record from the account, for "Erase" and for replacing the account's ledger. */
 export const eraseAll = (b: Base): Change[] => Object.values(b).filter(r => !r.deleted).map(r => ({ kind: r.kind, id: r.id, data: {}, deleted: true, base: r.rev }))

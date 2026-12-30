@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { clampDate, defaultCats, digitsOf, emptyState, FIRST, FIXED_CATS, guessCat, guessMapping, idx, importRows, inYear, iso, kindOf, LAST, MONTHS, parseCsv, shift, toCsv, uid, validate, validDate, type Cat, type Freq, type Goal, type Kind, type Mapping, type Rec, type State, type Tx } from './engine.ts'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { autopost, clampDate, defaultCats, digitsOf, emptyState, FIRST, FIXED_CATS, guessCat, guessMapping, idx, importRows, inYear, iso, kindOf, LAST, MONTHS, parseCsv, shift, toCsv, uid, validate, validDate, type Cat, type Freq, type Goal, type Kind, type Mapping, type Rec, type State, type Tx } from './engine.ts'
 import { CatSelect, fmtDate, Modal, MoneyInput, useApp, useMoney, type Route } from './ctx.tsx'
 import { DateField, Icon, Info, type IconName } from './ui.tsx'
 import { FREQ, TxRow } from './views.tsx'
 import { download, useLedger } from './store.ts'
-import { soon, useCloud, type Cloud } from './cloud.ts'
-import { returned, signIn, useEmail } from './auth.ts'
+import { accountData, accountLedger, chooseLedger, deleteAccount, leave, soon, useCloud, type Cloud } from './cloud.ts'
+import type { Local } from './sync.ts'
+import { signIn, useEmail } from './auth.ts'
 
 const Err = ({ children }: { children: string }) => children ? <p className="bad" role="alert">{children}</p> : null
 const phone = () => matchMedia('(max-width: 700px)').matches
@@ -189,27 +190,71 @@ export function SyncButton() {
   const { open } = useApp(), { email, kind, label } = useSync(), go = () => open({ k: 'account' })
   return kind !== 'off' ? <button className={`sync ${kind}`} onClick={go}><i aria-hidden="true" />{label}</button> : email === null ? <button onClick={go}>Sign in</button> : null
 }
-export function AccountDialog({ failed }: { failed?: boolean }) {
-  const { open } = useApp(), { linked } = useLedger(), { email, kind, label, text } = useSync()
+const backup = (s: State, name: string) => download(name, JSON.stringify(s), 'application/json')
+function Facts({ s, today }: { s: State; today: string }) {
+  const now = autopost(s, today), kind = kindOf(now), last = now.tx.reduce((a, t) => t.date > a ? t.date : a, '')
+  const bal = now.tx.reduce((a, t) => t.date > today ? a : a + (kind(t.cat) === 'income' ? t.amount : -t.amount), now.opening)
+  const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: s.currency }).format(bal / 10 ** digitsOf(s.currency))
+  return <dl><div><dt>Balance</dt><dd>{money}</dd></div><div><dt>Entries</dt><dd>{now.tx.length}</dd></div><div><dt>Bills and goals</dt><dd>{now.recs.length + now.goals.length}</dd></div><div><dt>Latest entry</dt><dd>{last ? fmtDate(last, { day: 'numeric', month: 'short' }) : 'None'}</dd></div></dl>
+}
+/** For a browser whose ledger isn't linked to the account: upload it, or choose which of two ledgers to keep. */
+function MoveLedger({ here }: { here: State }) {
+  const { open, today } = useApp(), [acct, setAcct] = useState<Local | null>(null), [keep, setKeep] = useState<'browser' | 'account' | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const look = useCallback(() => { setAcct(null); setKeep(null); accountLedger().then(setAcct, () => setErr("Your account can't be reached, so nothing has been changed.")) }, [])
+  useEffect(look, [look])
+  const theirs = acct?.state, file = `ledger-2027-${keep === 'browser' ? 'account' : 'browser'}-${today}.json`, spare = keep === 'browser' ? theirs : here
+  const choose = async (k: 'browser' | 'account') => { setBusy(true); setErr(''); const e = await chooseLedger(k, { here, account: acct! }); setBusy(false); setErr(e); if (e) look() }
+  const pick = (k: 'browser' | 'account') => { setErr(''); setKeep(k); backup(k === 'browser' ? theirs! : here, `ledger-2027-${k === 'browser' ? 'account' : 'browser'}-${today}.json`) }
+  return <><Err>{err}</Err>
+    {!acct ? err ? <div className="acts"><button onClick={() => { setErr(''); look() }}>Try again</button></div> : <p role="status">Checking what's in your account…</p>
+      : !theirs ? <><p>Your account is empty. Upload this ledger to use it on all your devices. It stays in this browser too.</p><div className="pickone"><section><h3>In this browser</h3><Facts s={here} today={today} /></section></div></>
+      : keep ? <div className="confirm"><p>{keep === 'browser' ? "Your account's ledger will be replaced by this browser's, on every device you use." : "This browser's ledger will be replaced by the one in your account."}</p>
+          <p>A backup of the one being replaced is downloading as <b>{file}</b>. Check it's in your downloads first. <button className="link" onClick={() => backup(spare!, file)}>Download again</button></p>
+          <div className="acts"><button className="danger" disabled={busy} onClick={() => choose(keep)}>{busy ? 'Replacing…' : keep === 'browser' ? "Replace my account's ledger" : "Replace this browser's ledger"}</button><button disabled={busy} onClick={() => setKeep(null)}>Back</button></div></div>
+      : <><p>You have two different ledgers. Choose which one to keep. They can't be combined, because rent or pay in both would count twice.</p>
+          <div className="pickone"><section><h3>In this browser</h3><Facts s={here} today={today} /><button onClick={() => pick('browser')}>Keep this one</button></section><section><h3>In your account</h3><Facts s={theirs} today={today} /><button onClick={() => pick('account')}>Keep this one</button></section></div></>}
+    {!keep && <footer><button disabled={busy} onClick={() => open(null)}>Not now</button>{acct && !theirs && <button className="primary" disabled={busy} onClick={() => choose('browser')}>{busy ? 'Uploading…' : 'Upload this ledger'}</button>}</footer>}</>
+}
+function AccountControls({ synced }: { synced: boolean }) {
+  const { open, today } = useApp(), { state } = useLedger()
+  const [ask, setAsk] = useState<'out' | 'delete' | null>(null), [remove, setRemove] = useState(false), [word, setWord] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const act = async (f: () => Promise<string>, done: string) => { setBusy(true); setErr(''); const e = await f(); setBusy(false); if (e) setErr(e); else if (done) open({ k: 'account', done }) }
+  const save = () => act(async () => { const { data, err } = await accountData(); if (data) download(`ledger-2027-account-data-${today}.json`, JSON.stringify(data, null, 2), 'application/json'); return err ?? '' }, '')
+  const show = (a: 'out' | 'delete') => { setAsk(a); setRemove(false); setWord(''); setErr('') }
+  const also = <label className="check"><input type="checkbox" checked={remove} onChange={e => setRemove(e.target.checked)} />Also remove the ledger from this browser</label>
+  return <section className="controls"><h3>Your data</h3>
+    {ask === 'out' ? <div className="confirm calm"><p>Your other devices stay signed in.{state && (synced ? ' The ledger stays in this browser unless you remove it. On a shared computer, remove it.' : ' The ledger in this browser stays here.')}</p>
+        {state && synced && also}<div className="acts"><button className="primary" disabled={busy} onClick={() => act(() => leave(remove), remove ? 'You are signed out, and the ledger has been removed from this browser. It is still in your account.' : 'You are signed out.')}>{busy ? 'Signing out…' : 'Sign out'}</button><button disabled={busy} onClick={() => setAsk(null)}>Cancel</button></div></div>
+      : ask === 'delete' ? <div className="confirm"><p>This permanently deletes your account and the ledger in it. It can't be undone, and we can't recover it for you. Download your data first if you may want it.</p>
+          <p>Devices you have used keep their own copy until you erase it there.</p>{state && also}
+          <label>Type <b>delete</b> to confirm<input id="del-word" value={word} autoComplete="off" autoCapitalize="none" onChange={e => setWord(e.target.value)} /></label>
+          <div className="acts"><button className="danger" disabled={busy || word.trim().toLowerCase() !== 'delete'} onClick={() => act(() => deleteAccount(remove), 'Your account and everything in it has been deleted.')}>{busy ? 'Deleting…' : 'Delete my account'}</button><button disabled={busy} onClick={() => setAsk(null)}>Cancel</button></div></div>
+      : <div className="acts wraps"><button disabled={busy} onClick={save}>{busy ? 'Preparing…' : 'Download my data'}</button><button disabled={busy} onClick={() => show('out')}>Sign out</button><button className="danger" disabled={busy} onClick={() => show('delete')}>Delete account</button></div>}
+    <Err>{err}</Err></section>
+}
+export function AccountDialog({ failed, done }: { failed?: boolean; done?: string }) {
+  const { open } = useApp(), { linked, state } = useLedger(), { email, kind, label, text } = useSync(), move = email && kind === 'separate' && state
+  if (done) return <Modal title="Your account"><p role="status">{done}</p><footer><button className="primary" onClick={() => open(null)}>Done</button></footer></Modal>
   return <Modal title={email ? 'Your account' : 'Sign in to Ledger'}>
-    {email ? <><p>Signed in as <b>{email}</b></p><div role="status"><h3>{label}</h3><p>{text}</p></div></>
+    {email ? <><p>Signed in as <b>{email}</b></p><div role="status"><h3>{label}</h3><p>{!state && kind === 'synced' ? 'Your account has no ledger yet.' : text}</p></div></>
       : <><p>{linked ? 'Sign in again to carry on syncing. Your entries are still saved in this browser.' : 'An account is optional. Everything works without one.'}</p><GoogleButton failed={failed} />
-        <small>Google shares your name, email address and profile picture to create your account.{!linked && ' The ledger already in this browser stays here and is not uploaded.'}</small></>}
-    <footer>{email && (kind === 'offline' || kind === 'problem') && <button onClick={() => soon(0)}>Try again</button>}<button onClick={() => open(null)}>{email || linked ? 'Close' : 'Continue without an account'}</button></footer>
+        <small>Google shares your name, email address and profile picture to create your account.{!linked && ' Your ledger is only uploaded if you choose to.'}</small></>}
+    {move && <MoveLedger here={move} />}
+    {email && <AccountControls synced={!!linked && !move} />}
+    {!move && <footer>{email && (kind === 'offline' || kind === 'problem') && <button onClick={() => soon(0)}>Try again</button>}<button onClick={() => open(null)}>{email || linked ? 'Close' : 'Continue without an account'}</button></footer>}
   </Modal>
 }
 function SetupAccount({ linked }: { linked: boolean }) {
-  const email = useEmail(), [failed, setFailed] = useState(false)
-  useEffect(() => { returned.then(r => setFailed(r === 'failed')) }, [])
-  return email === undefined ? null : <div className="account">{!email ? <><GoogleButton key={+failed} failed={failed} /><small>Optional. Everything works without an account.</small></>
-    : linked ? <p>Signed in as {email}. The ledger you start here will sync to your account.</p>
-    : <><p>Signed in as {email}, but your account can't be reached. A ledger started now stays in this browser only.</p><button type="button" onClick={() => soon(0)}>Try again</button></>}</div>
+  const { open } = useApp(), email = useEmail(), manage = <button type="button" onClick={() => open({ k: 'account' })}>Manage account</button>
+  return email === undefined ? null : <div className="account">{!email ? <><GoogleButton /><small>Optional. Everything works without an account.</small></>
+    : linked ? <><p>Signed in as {email}. The ledger you start here will sync to your account.</p>{manage}</>
+    : <><p>Signed in as {email}, but your account can't be reached. A ledger started now stays in this browser only.</p><div className="acts"><button type="button" onClick={() => soon(0)}>Try again</button>{manage}</div></>}</div>
 }
 export function SettingsDialog() {
   const { s, up, open, today, sample, replace, erase: eraseAll, synced } = useApp(), { m } = useMoney(), email = useEmail(), [next, setNext] = useState<State | null>(null), [err, setErr] = useState(''), [erase, setErase] = useState(false), [busy, setBusy] = useState(false), [stuck, setStuck] = useState('')
   const [open0, setOpen0] = useState(s.opening), [neg, setNeg] = useState(s.opening < 0)
   return <Modal title="Settings and data">
-    {!sample && email !== undefined && <><h3>Account</h3>{email ? <p>Signed in as <b>{email}</b></p> : <div className="acts"><button onClick={() => open({ k: 'account' })}>Sign in</button><small>Optional</small></div>}</>}
+    {!sample && email !== undefined && <><h3>Account</h3>{email ? <div className="acts"><p className="grow">Signed in as <b>{email}</b></p><button onClick={() => open({ k: 'account' })}>Manage account</button></div> : <div className="acts"><button onClick={() => open({ k: 'account' })}>Sign in</button><small>Optional</small></div>}</>}
     <h3>Opening balance</h3><div className="cols"><label>Money on {fmtDate(s.start, { day: 'numeric', month: 'long' })}<MoneyInput id="o-bal" label="Opening balance" value={Math.abs(open0)} onCommit={n => { setOpen0(neg ? -n : n); up(s => ({ ...s, opening: neg ? -n : n }), 'Opening balance saved', true) }} /></label>
       <label className="check"><input type="checkbox" checked={neg} onChange={e => { setNeg(e.target.checked); const v = Math.abs(open0) * (e.target.checked ? -1 : 1); setOpen0(v); up(s => ({ ...s, opening: v }), 'Opening balance saved', true) }} />Overdrawn</label></div>
     <h3>Backup</h3><p>{sample ? 'You are in the sample year. Your own ledger is not affected.' : synced ? 'Your ledger syncs to your account. Anything deleted by mistake is deleted there too, so keep a backup.' : 'Your ledger exists only in this browser. Clearing site data erases it, so keep a backup.'}</p>

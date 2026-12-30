@@ -3,8 +3,8 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
-import { autopost, emptyState, type State, type Tx } from './engine.ts'
-import { changes, erase, eraseAll, fromRecords, link, rebase, signedOut, sync, toRecords, type Api, type Change, type Local, type Row, type Store } from './sync.ts'
+import { autopost, emptyState, validate, type State, type Tx } from './engine.ts'
+import { adopt, changes, erase, eraseAll, forget, fromRecords, link, peek, rebase, signedOut, sync, toRecords, type Api, type Change, type Local, type Row, type Store } from './sync.ts'
 
 const eq: typeof assert.deepEqual = assert.deepEqual
 const A = '00000000-0000-0000-0000-00000000000a', B = '00000000-0000-0000-0000-00000000000b'
@@ -184,4 +184,51 @@ test('erase clears the account and every device, and a stopped erase restores it
   await a.sync(); await b.sync(); eq(changes(a.l), []); assert.equal(b.s.tx.length, 600)
   await erase(a.api, a.store); await b.sync(); eq([a.l.state, b.l.state], [null, null])
   a.edit(() => start({ opening: 3 })); await a.sync(); await b.sync(); assert.equal(b.s.opening, 3); assert.equal(b.s.tx.length, 0)
+})
+test('moving a ledger into an empty account uploads all of it', async () => {
+  await fresh(A); const d = device(A, start({ tx: [tx('t1')], opening: 42 })); d.l.user = ''
+  const here = d.s, account = await peek(d.api, A); assert.equal(account.state, null)
+  assert.equal(await adopt(d.api, d.store, 'browser', { here, account }), true); await d.sync()
+  const b = device(A); await b.sync(); eq(b.s, here); eq(changes(d.l), [])
+})
+test('choosing between two ledgers leaves exactly the chosen one everywhere', async () => {
+  for (const keep of ['browser', 'account'] as const) for (const from of ['', B]) {
+    await fresh(A); const other = device(A, start({ tx: [tx('acc'), tx('both', { amount: 1 })], opening: 5 })); await other.sync()
+    const d = device(A, start({ tx: [tx('mine'), tx('both', { amount: 2 })], opening: 9 })); d.l.user = from
+    const here = d.s, account = await peek(d.api, A)
+    assert.equal(await adopt(d.api, d.store, keep, { here, account }), true); assert.equal(d.l.user, A)
+    await d.sync(); await other.sync(); await d.sync()
+    const want = keep === 'browser' ? here : account.state!, ids = (s: State) => s.tx.map(t => `${t.id}:${t.amount}`).sort()
+    for (const x of [d, other]) { eq(ids(x.s), ids(want)); assert.equal(x.s.opening, want.opening); eq(changes(x.l), []) }
+  }
+})
+test('nothing is replaced if either ledger changed after it was shown', async () => {
+  await fresh(A); const other = device(A, start({ tx: [tx('acc')] })); await other.sync()
+  const d = device(A, start({ tx: [tx('mine')] })); d.l.user = ''
+  const here = d.s, account = await peek(d.api, A)
+  d.edit(add(tx('later'))); assert.equal(await adopt(d.api, d.store, 'account', { here, account }), false); assert.equal(d.s.tx.length, 2)
+  other.edit(add(tx('acc2'))); await other.sync()
+  assert.equal(await adopt(d.api, d.store, 'browser', { here: d.s, account }), false); assert.equal(d.l.user, '')
+  await other.sync(); assert.equal(other.s.tx.length, 2)
+})
+test('an upload that stops halfway carries on at the next sync', async () => {
+  await fresh(A); const d = device(A, start({ tx: Array.from({ length: 700 }, (_, i) => tx(`t${i}`)) })); d.l.user = ''
+  await adopt(d.api, d.store, 'browser', { here: d.s, account: await peek(d.api, A) })
+  let n = 0; await assert.rejects(sync({ ...d.api, push: async c => { if (n++) throw Error('offline'); return d.api.push(c) } }, d.store))
+  await d.sync(); const b = device(A); await b.sync(); assert.equal(b.s.tx.length, 700); assert.equal(d.s.tx.length, 700)
+})
+test('a ledger is only removed from the browser once the account has all of it', async () => {
+  const [a] = await pair({ tx: [tx('t')] })
+  a.edit(add(tx('unsent'))); assert.equal(await forget(a.store), false); assert.equal(a.s.tx.length, 2)
+  await a.sync(); assert.equal(await forget(a.store), true); eq(a.l, signedOut(null, ''))
+  assert.equal((await peek(a.api, A)).state!.tx.length, 2)
+})
+test('an account export can be restored as a backup', () => {
+  const s = start({ tx: [tx('t')] }); eq(validate(JSON.parse(JSON.stringify({ ...s, account: { email: 'x' } }))), s)
+})
+test('after deletion, a leftover ledger can start again in a new account', async () => {
+  await fresh(A); await fresh(B); const d = device(A, start({ tx: [tx('t')] })); await d.sync(); await as(A, 'select delete_account()')
+  d.l = signedOut(d.s, '')
+  assert.equal(await adopt(device(B).api, d.store, 'browser', { here: d.s, account: await peek(device(B).api, B) }), true)
+  await sync(device(B).api, d.store); assert.equal((await peek(device(B).api, B)).state!.tx.length, 1)
 })

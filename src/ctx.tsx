@@ -4,7 +4,7 @@ import { digitsOf, MONTHS, parseAmount, type Goal, type Rec, type State, type pr
 
 export type Dialog =
   | { k: 'tx'; id?: string; date?: string } | { k: 'day'; date: string } | { k: 'cat'; id?: string }
-  | { k: 'rec'; rec?: Rec } | { k: 'goal'; goal?: Goal } | { k: 'save'; goal: Goal } | { k: 'import' } | { k: 'settings' } | { k: 'more' } | { k: 'account'; failed?: boolean }
+  | { k: 'rec'; rec?: Rec } | { k: 'goal'; goal?: Goal } | { k: 'save'; goal: Goal } | { k: 'import' } | { k: 'settings' } | { k: 'more' } | { k: 'account'; failed?: boolean; done?: string }
 export type Route = 'today' | 'year' | 'budget' | 'transactions' | 'recurring' | 'goals' | 'review'
 export type Ctx = {
   s: State; today: string; sample: boolean; p: ReturnType<typeof project>
