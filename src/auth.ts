@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 
 // Google sends people back with ?code= or an error. Read it before the client tidies the address.
-const back = /[?#&](code|error)=/.test(location.href)
+export const back = /[?#&](code|error)=/.test(location.href)
 export const sb = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY, { auth: { flowType: 'pkce' } })
 
 /** How a return from Google went: null on any ordinary page load. */

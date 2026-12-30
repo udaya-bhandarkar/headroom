@@ -3,7 +3,8 @@ import { clampDate, defaultCats, digitsOf, emptyState, FIRST, FIXED_CATS, guessC
 import { CatSelect, fmtDate, Modal, MoneyInput, useApp, useMoney, type Route } from './ctx.tsx'
 import { DateField, Icon, Info, type IconName } from './ui.tsx'
 import { FREQ, TxRow } from './views.tsx'
-import { download } from './store.ts'
+import { download, useLedger } from './store.ts'
+import { soon, useCloud, type Cloud } from './cloud.ts'
 import { returned, signIn, useEmail } from './auth.ts'
 
 const Err = ({ children }: { children: string }) => children ? <p className="bad" role="alert">{children}</p> : null
@@ -173,32 +174,49 @@ function GoogleButton({ failed }: { failed?: boolean }) {
     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" /><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" /><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" /><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" /></svg>
     Continue with Google</button><Err>{err}</Err></>
 }
+const SYNC: Record<Cloud['kind'], [label: string, text: string]> = {
+  off: ['', ''], linking: ['Syncing…', 'Checking your account.'], syncing: ['Syncing…', 'Sending and fetching the latest changes.'], synced: ['Synced', 'Your ledger is saved to your account.'],
+  offline: ['Offline', "Your account can't be reached right now. Changes are saved in this browser and will sync when you're back online."], problem: ['Sync problem', ''],
+  separate: ['Not synced', "The ledger in this browser isn't linked to this account, so it isn't syncing. Nothing has been uploaded, and your entries are still saved here."],
+}
+/** What to show: a lapsed session while offline is still "offline", and an unlinked ledger is "not synced" whatever the network does. */
+function useSync() {
+  const { state, linked } = useLedger(), c = useCloud(), email = useEmail()
+  const kind = email === null && linked && !navigator.onLine ? 'offline' : email && state && !linked && c.kind !== 'linking' ? 'separate' : c.kind
+  return { email, kind, label: SYNC[kind][0], text: kind === 'problem' ? c.why! : SYNC[kind][1] }
+}
+export function SyncButton() {
+  const { open } = useApp(), { email, kind, label } = useSync(), go = () => open({ k: 'account' })
+  return kind !== 'off' ? <button className={`sync ${kind}`} onClick={go}><i aria-hidden="true" />{label}</button> : email === null ? <button onClick={go}>Sign in</button> : null
+}
 export function AccountDialog({ failed }: { failed?: boolean }) {
-  const { open } = useApp(), email = useEmail()
+  const { open } = useApp(), { linked } = useLedger(), { email, kind, label, text } = useSync()
   return <Modal title={email ? 'Your account' : 'Sign in to Ledger'}>
-    {email ? <p>Signed in as <b>{email}</b>. Syncing isn't available yet, so your entries are still saved only in this browser.</p>
-      : <><p>An account is optional. Everything works without one.</p><GoogleButton failed={failed} />
-        <small>Google shares your name, email address and profile picture to create your account. Syncing isn't available yet, so your entries stay in this browser.</small></>}
-    <footer><button onClick={() => open(null)}>{email ? 'Close' : 'Continue without an account'}</button></footer>
+    {email ? <><p>Signed in as <b>{email}</b></p><div role="status"><h3>{label}</h3><p>{text}</p></div></>
+      : <><p>{linked ? 'Sign in again to carry on syncing. Your entries are still saved in this browser.' : 'An account is optional. Everything works without one.'}</p><GoogleButton failed={failed} />
+        <small>Google shares your name, email address and profile picture to create your account.{!linked && ' The ledger already in this browser stays here and is not uploaded.'}</small></>}
+    <footer>{email && (kind === 'offline' || kind === 'problem') && <button onClick={() => soon(0)}>Try again</button>}<button onClick={() => open(null)}>{email || linked ? 'Close' : 'Continue without an account'}</button></footer>
   </Modal>
 }
-function SetupAccount() {
+function SetupAccount({ linked }: { linked: boolean }) {
   const email = useEmail(), [failed, setFailed] = useState(false)
   useEffect(() => { returned.then(r => setFailed(r === 'failed')) }, [])
-  return email === undefined ? null : <div className="account">{email ? <p>Signed in as {email}</p> : <><GoogleButton key={+failed} failed={failed} /><small>Optional. Everything works without an account.</small></>}</div>
+  return email === undefined ? null : <div className="account">{!email ? <><GoogleButton key={+failed} failed={failed} /><small>Optional. Everything works without an account.</small></>
+    : linked ? <p>Signed in as {email}. The ledger you start here will sync to your account.</p>
+    : <><p>Signed in as {email}, but your account can't be reached. A ledger started now stays in this browser only.</p><button type="button" onClick={() => soon(0)}>Try again</button></>}</div>
 }
 export function SettingsDialog() {
-  const { s, up, open, today, sample, replace } = useApp(), { m } = useMoney(), email = useEmail(), [next, setNext] = useState<State | null>(null), [err, setErr] = useState(''), [erase, setErase] = useState(false)
+  const { s, up, open, today, sample, replace, erase: eraseAll, synced } = useApp(), { m } = useMoney(), email = useEmail(), [next, setNext] = useState<State | null>(null), [err, setErr] = useState(''), [erase, setErase] = useState(false), [busy, setBusy] = useState(false), [stuck, setStuck] = useState('')
   const [open0, setOpen0] = useState(s.opening), [neg, setNeg] = useState(s.opening < 0)
   return <Modal title="Settings and data">
     {!sample && email !== undefined && <><h3>Account</h3>{email ? <p>Signed in as <b>{email}</b></p> : <div className="acts"><button onClick={() => open({ k: 'account' })}>Sign in</button><small>Optional</small></div>}</>}
     <h3>Opening balance</h3><div className="cols"><label>Money on {fmtDate(s.start, { day: 'numeric', month: 'long' })}<MoneyInput id="o-bal" label="Opening balance" value={Math.abs(open0)} onCommit={n => { setOpen0(neg ? -n : n); up(s => ({ ...s, opening: neg ? -n : n }), 'Opening balance saved', true) }} /></label>
       <label className="check"><input type="checkbox" checked={neg} onChange={e => { setNeg(e.target.checked); const v = Math.abs(open0) * (e.target.checked ? -1 : 1); setOpen0(v); up(s => ({ ...s, opening: v }), 'Opening balance saved', true) }} />Overdrawn</label></div>
-    <h3>Backup</h3><p>{sample ? 'You are in the sample year. Your own ledger is not affected.' : 'Your ledger exists only in this browser. Clearing site data erases it, so keep a backup.'}</p>
+    <h3>Backup</h3><p>{sample ? 'You are in the sample year. Your own ledger is not affected.' : synced ? 'Your ledger syncs to your account. Anything deleted by mistake is deleted there too, so keep a backup.' : 'Your ledger exists only in this browser. Clearing site data erases it, so keep a backup.'}</p>
     <div className="acts"><button onClick={() => download(`ledger-2027-${sample ? 'sample' : today}.json`, JSON.stringify(s), 'application/json')}>Download backup</button><button onClick={() => download('ledger-2027.csv', toCsv(s), 'text/csv')}>Export CSV</button></div>
     {!sample && <><label className="file">Restore a backup<input id="restore" type="file" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; setErr(''); setNext(null); try { setNext(await readBackup(f)) } catch (x) { setErr((x as Error).message) } }} /></label><Err>{err}</Err>
-      {next && <div className="confirm"><p>Replace your current {s.tx.length} entries (opening balance {m(s.opening)}) with {next.tx.length} from this file? Download a backup first if you may want them back.</p><button className="danger" onClick={() => { replace(next); open(null) }}>Replace my ledger</button></div>}
-      <h3>Erase</h3>{erase ? <div className="confirm"><p>This deletes every entry, budget and goal from this browser. It can't be undone.</p><button className="danger" onClick={() => { replace(null); open(null) }}>Erase everything</button></div> : <button className="danger" onClick={() => setErase(true)}>Erase ledger</button>}</>}
+      {next && <div className="confirm"><p>Replace your current {s.tx.length} entries (opening balance {m(s.opening)}) with {next.tx.length} from this file{synced && ', on every device you use'}? Download a backup first if you may want them back.</p><button className="danger" onClick={() => { replace(next); open(null) }}>Replace my ledger</button></div>}
+      <h3>Erase</h3>{erase ? <div className="confirm"><p>This deletes every entry, budget and goal from {synced ? 'your account and every device you use' : 'this browser'}. It can't be undone.</p><button className="danger" disabled={busy} onClick={async () => { setBusy(true); const e = await eraseAll(); setBusy(false); setStuck(e); if (!e) open(null) }}>{busy ? 'Erasing…' : 'Erase everything'}</button><Err>{stuck}</Err></div> : <button className="danger" onClick={() => setErase(true)}>Erase ledger</button>}</>}
   </Modal>
 }
 
@@ -211,10 +229,10 @@ export function MoreDialog() {
 
 const CUR = ['GBP', 'EUR', 'USD', 'INR', 'AUD', 'CAD', 'NZD', 'SGD', 'AED', 'CHF', 'SEK', 'ZAR', 'JPY']
 const BY: Record<string, string> = { GB: 'GBP', US: 'USD', IN: 'INR', AU: 'AUD', CA: 'CAD', NZ: 'NZD', SG: 'SGD', AE: 'AED', CH: 'CHF', SE: 'SEK', ZA: 'ZAR', JP: 'JPY', IE: 'EUR', DE: 'EUR', FR: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR' }
-export function Setup({ today, done, sample }: { today: string; done: (s: State) => void; sample: (cur: string) => void }) {
+export function Setup({ today, done, sample, linked }: { linked: boolean; today: string; done: (s: State) => void; sample: (cur: string) => void }) {
   const [cur, setCur] = useState(BY[navigator.language.split('-')[1]] ?? 'GBP'), [err, setErr] = useState('')
   const start = fmtDate(clampDate(today), { day: 'numeric', month: 'long' })
-  return <main className="setup"><div className="intro"><h1>Your 2027 ledger</h1><p>See what's safe to spend today, and where you'll be on 31 December.</p><button onClick={() => sample(cur)}>Explore a sample year</button><SetupAccount />
+  return <main className="setup"><div className="intro"><h1>Your 2027 ledger</h1><p>See what's safe to spend today, and where you'll be on 31 December.</p><button onClick={() => sample(cur)}>Explore a sample year</button><SetupAccount linked={linked} />
     <label className="file">Or restore a backup<input id="setup-restore" type="file" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { done(await readBackup(f)) } catch (x) { setErr((x as Error).message) } }} /></label></div>
     <form onSubmit={e => {
       e.preventDefault()
@@ -232,6 +250,6 @@ export function Setup({ today, done, sample }: { today: string; done: (s: State)
       <label>Money you'll have on {start}<input id="su-open" name="opening" inputMode="text" placeholder="0" /></label>
       <div className="cols"><label>Take-home pay each month<input id="su-inc" name="income" inputMode="decimal" placeholder="0" /></label><label>Payday (day of month)<input id="su-day" name="payday" type="number" min="1" max="31" defaultValue="28" /></label></div>
       <fieldset className="limits"><legend>Rough monthly budget (all optional)</legend>{defaultCats().filter(c => c.kind === 'expense').map(c => <label key={c.id}>{c.name}<input id={`su-${c.id}`} name={c.id} inputMode="decimal" placeholder="0" /></label>)}</fieldset>
-      <Err>{err}</Err><button className="primary">Start my 2027</button><p className="muted">Everything stays in this browser. Currency can't be changed later without starting again.</p>
+      <Err>{err}</Err><button className="primary">Start my 2027</button><p className="muted">Without an account, everything stays in this browser. Currency can't be changed later without starting again.</p>
     </form></main>
 }

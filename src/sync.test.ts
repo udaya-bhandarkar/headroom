@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { autopost, emptyState, type State, type Tx } from './engine.ts'
-import { changes, eraseAll, fromRecords, signedOut, sync, toRecords, type Api, type Change, type Local, type Row } from './sync.ts'
+import { changes, erase, eraseAll, fromRecords, link, rebase, signedOut, sync, toRecords, type Api, type Change, type Local, type Row, type Store } from './sync.ts'
 
 const eq: typeof assert.deepEqual = assert.deepEqual
 const A = '00000000-0000-0000-0000-00000000000a', B = '00000000-0000-0000-0000-00000000000b'
@@ -26,14 +26,16 @@ const as = <T,>(uid: string | null, sql: string, args: unknown[] = []) => db.tra
 const denied = (p: Promise<unknown>, re = /permission denied|Not signed in/) => assert.rejects(p, re)
 const fresh = async (u: string) => { await db.query('delete from auth.users where id = $1', [u]); await db.query('insert into auth.users values ($1)', [u]) }
 
+type Device = { l: Local; online: boolean; during?: () => void; api: Api; store: Store; sync(): Promise<void>; edit(f: (s: State) => State): void; readonly s: State }
 function device(uid: string, state: State | null = null) {
-  const d = {
-    l: signedOut(state, uid) as Local, online: true, during: undefined as undefined | (() => void),
+  const d: Device = {
+    l: signedOut(state, uid), online: true,
     api: {
       pull: async (after: number, limit: number) => { if (!d.online) throw Error('offline'); return (await as<Row>(uid, 'select kind, id, data, deleted, rev from records where rev > $1 order by rev limit $2', [after, limit])).map(r => ({ ...r, rev: Number(r.rev) })) },
       push: async (c: Change[]) => { const r = await as<Row>(uid, 'select * from push($1::jsonb)', [JSON.stringify(c)]); d.during?.(); d.during = undefined; return r.map(x => ({ ...x, rev: Number(x.rev) })) },
-    } satisfies Api,
-    sync: () => sync(d.api, () => d.l, l => { d.l = JSON.parse(JSON.stringify(l)) }),
+    },
+    store: { read: async () => d.l, update: async f => { d.l = JSON.parse(JSON.stringify(f(d.l))) } },
+    sync: () => sync(d.api, d.store),
     edit: (f: (s: State) => State) => { d.l = { ...d.l, state: f(d.l.state!) } },
     get s() { return d.l.state! },
   }
@@ -149,4 +151,37 @@ test('random edits, deletes and offline spells always end identical', async () =
     const sorted = (s: State) => ({ ...s, tx: s.tx.toSorted((a, b) => a.id < b.id ? -1 : 1) })
     eq(sorted(ds[0].s), sorted(ds[1].s)); eq([changes(ds[0].l), changes(ds[1].l)], [[], []])
   }
+})
+test('signing in never uploads or replaces a ledger already in the browser', async () => {
+  await fresh(A); await fresh(B); await device(A, start({ opening: 5 })).sync()
+  const mine = device(A, start({ tx: [tx('local')] })); mine.l = { ...mine.l, user: '' }
+  const before = JSON.stringify(mine.l)
+  assert.equal(await link(mine.api, mine.store, A), false); assert.equal(JSON.stringify(mine.l), before)
+  const other = device(B, start()) // linked to B, now signed in as A
+  assert.equal(await link(device(A).api, other.store, A), false); assert.equal(other.l.user, B)
+  assert.equal((await as(A, `select * from records where kind = 'tx'`)).length, 0)
+  const empty = device(A); empty.l.user = ''
+  assert.equal(await link(empty.api, empty.store, A), true); assert.equal(empty.s.opening, 5); eq(changes(empty.l), [])
+})
+test('a ledger set up while linking is left alone', async () => {
+  await fresh(A); await device(A, start({ opening: 5 })).sync()
+  const d = device(A); d.l.user = ''
+  const slow: Api = { ...d.api, pull: async (a, n) => { const r = await d.api.pull(a, n); d.l = { ...d.l, state: start({ opening: 9 }) }; return r } }
+  assert.equal(await link(slow, d.store, A), false); assert.equal(d.s.opening, 9); assert.equal(d.l.user, '')
+})
+test('an edit or undo made on an out-of-date screen keeps what arrived meanwhile', () => {
+  const s0 = start({ tx: [tx('t0')] }), s1 = add(tx('mine'))(s0), disk = add(tx('theirs'))(s0)
+  const ids = (s: State | null) => s!.tx.map(t => t.id).sort()
+  eq(ids(rebase(s0, s1, disk)), ['mine', 't0', 'theirs'])
+  eq(ids(rebase(s1, s0, rebase(s0, s1, disk))), ['t0', 'theirs'])
+  eq(ids(rebase(s0, { ...s0, tx: [] }, disk)), ['theirs'])
+  assert.equal(rebase(s0, s1, null), null); assert.equal(rebase(null, s1, disk), disk); assert.equal(rebase(null, s1, null), s1)
+})
+test('erase clears the account and every device, and a stopped erase restores itself', async () => {
+  const [a, b] = await pair({ tx: Array.from({ length: 600 }, (_, i) => tx(`t${i}`)) })
+  let n = 0; const flaky: Api = { ...a.api, push: async c => { if (n++) throw Error('offline'); return a.api.push(c) } }
+  await assert.rejects(erase(flaky, a.store)); assert.equal(a.s.tx.length, 600)
+  await a.sync(); await b.sync(); eq(changes(a.l), []); assert.equal(b.s.tx.length, 600)
+  await erase(a.api, a.store); await b.sync(); eq([a.l.state, b.l.state], [null, null])
+  a.edit(() => start({ opening: 3 })); await a.sync(); await b.sync(); assert.equal(b.s.opening, 3); assert.equal(b.s.tx.length, 0)
 })

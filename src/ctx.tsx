@@ -12,7 +12,11 @@ export type Ctx = {
   open: (d: Dialog | null) => void
   go: (r: Route) => void
   month: number; setMonth: (m: number) => void
-  replace: (s: State | null) => void
+  replace: (s: State) => void
+  /** Clears the ledger; resolves with a message if it couldn't. */
+  erase: () => Promise<string>
+  /** The ledger is linked to the account signed in here, so changes reach every device. */
+  synced: boolean
 }
 export const AppCtx = createContext<Ctx>(null!)
 export const useApp = () => useContext(AppCtx)

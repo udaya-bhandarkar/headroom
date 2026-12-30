@@ -72,30 +72,64 @@ export function apply(l: Local, rows: Row[], sent: Change[] = []): Local {
   return { ...l, base, state: touched ? fromRecords(recs) : l.state }
 }
 
+/** Replays the edit that turned `prev` into `next` onto a ledger that has moved on, so neither side is lost. */
+export function rebase(prev: State | null, next: State | null, onto: State | null): State | null {
+  if (!next || !onto) return prev ? null : next // erased here or elsewhere stays erased; a brand new ledger is kept
+  if (!prev) return onto // a ledger arrived while this one was being set up: the existing one stands
+  const a = toRecords(prev), b = toRecords(next), out = toRecords(onto)
+  for (const [k, r] of b) {
+    const was = a.get(k), now = out.get(k)
+    if (was && canon(was.data) === canon(r.data)) continue
+    out.set(k, r.kind === 'rec' && now && String(now.data.through) > String(r.data.through) ? { ...r, data: { ...r.data, through: now.data.through } } : r)
+  }
+  for (const k of a.keys()) if (!b.has(k)) out.delete(k)
+  return fromRecords(out)
+}
+
+/** `user` is '' while the ledger isn't linked to an account. */
 export const signedOut = (state: State | null, user: string): Local => ({ state, base: {}, cursor: 0, user })
+/** Where the ledger is kept. `update` must read, change and write in one step, so nothing slips in between. */
+export type Store = { read(): Promise<Local>; update(f: (l: Local) => Local): Promise<void> }
 const PAGE = 500
 
-export async function pull(api: Api, get: () => Local, set: (l: Local) => Promise<void> | void) {
+export async function pull(api: Api, store: Store) {
   // Collect every page before applying any: half a ledger would look like local deletions.
   const rows: Row[] = []
-  let after = get().cursor
+  let after = (await store.read()).cursor
   for (;;) {
     const page = await api.pull(after, PAGE)
     rows.push(...page)
     if (page.length) after = page.at(-1)!.rev
     if (page.length < PAGE) break
   }
-  if (rows.length) await set({ ...apply(get(), rows), cursor: after })
+  if (rows.length) await store.update(l => ({ ...apply(l, rows), cursor: after }))
 }
-/** Pull, then push. `get` is read again after every wait, so edits made meanwhile are never overwritten. */
-export async function sync(api: Api, get: () => Local, set: (l: Local) => Promise<void> | void) {
-  await pull(api, get, set)
-  const todo = changes(get())
+async function push(api: Api, store: Store, todo: Change[]) {
   for (let i = 0; i < todo.length; i += PAGE) {
-    const sent = todo.slice(i, i + PAGE)
-    const rows = await api.push(sent) // read the ledger only after waiting, or edits made meanwhile are lost
-    await set(apply(get(), rows, sent))
+    const sent = todo.slice(i, i + PAGE), rows = await api.push(sent)
+    await store.update(l => apply(l, rows, sent)) // applied to the ledger as it is now, so edits made meanwhile survive
   }
+}
+/** Pull, then push. */
+export async function sync(api: Api, store: Store) {
+  await pull(api, store)
+  await push(api, store, changes(await store.read()))
+}
+/** Connects an empty browser to the account and loads what is there. Never touches a ledger already here: returns false. */
+export async function link(api: Api, store: Store, user: string): Promise<boolean> {
+  const l = await store.read()
+  if (l.user === user) return true
+  if (l.state) return false
+  let fresh = signedOut(null, user)
+  await pull(api, { read: async () => fresh, update: async f => { fresh = f(fresh) } })
+  await store.update(d => d.state || d.user === user ? d : fresh)
+  return (await store.read()).user === user
+}
+/** Erases the ledger from the account and here. The local copy goes last: if this stops halfway, the next sync restores it all. */
+export async function erase(api: Api, store: Store) {
+  await pull(api, store)
+  await push(api, store, eraseAll((await store.read()).base))
+  await store.update(l => ({ ...l, state: null }))
 }
 /** Deletes every synced record from the account, for "Erase" and for replacing the account's ledger. */
 export const eraseAll = (b: Base): Change[] => Object.values(b).filter(r => !r.deleted).map(r => ({ kind: r.kind, id: r.id, data: {}, deleted: true, base: r.rev }))
