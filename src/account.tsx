@@ -38,12 +38,12 @@ function MoveBudget({ here }: { here: State }) {
   useEffect(look, [look])
   const theirs = acct?.state, other = (k: typeof keep) => backup(`${k === 'browser' ? 'account' : 'device'}-${today}`, k === 'browser' ? theirs! : here)
   const choose = async (k: 'browser' | 'account') => { setBusy(true); setErr(''); const e = await chooseLedger(k, { here, account: acct! }); setBusy(false); setErr(e); if (e) look() }
-  const pick = (k: 'browser' | 'account') => { setErr(''); setKeep(k); other(k) }, box = 'rounded-[0.875rem] bg-key p-4'
+  const pick = (k: 'browser' | 'account') => { setErr(''); setKeep(k) }, box = 'rounded-[0.875rem] bg-key p-4'
   return <section className="mb-6 grid gap-3"><H2>Bring your budget together</H2><Err>{err}</Err>
     {!acct ? err ? <button type="button" className="btn soft" onClick={() => { setErr(''); look() }}>Try again</button> : <p role="status" className="note">Checking what’s in your account…</p>
       : !theirs ? <><p>Your account is empty. Upload this budget to use it on all your devices. It stays on this device too.</p><div className={box}><Facts title="On this device" s={here} today={today} /></div><button type="button" className="btn main" disabled={busy} onClick={() => choose('browser')}>{busy ? 'Uploading…' : 'Upload this budget'}</button></>
-      : keep ? <><p>{keep === 'browser' ? 'Your account’s budget will be replaced by this device’s, on every device you use.' : 'This device’s budget will be replaced by the one in your account.'} A backup of the one being replaced is downloading. Check it’s in your downloads first.</p>
-          <button type="button" className="link justify-self-start" onClick={() => other(keep)}>Download it again</button>
+      : keep ? <><p>{keep === 'browser' ? 'Your account’s budget will be replaced by this device’s, on every device you use.' : 'This device’s budget will be replaced by the one in your account.'} Save a backup of the one being replaced first if you may want it.</p>
+          <button type="button" className="btn bg-key-down" onClick={() => other(keep)}>Save a backup</button>
           <div className="flex gap-2"><button type="button" className="btn soft flex-1" disabled={busy} onClick={() => setKeep(null)}>Back</button><button type="button" className="btn stop flex-1" disabled={busy} onClick={() => choose(keep)}>{busy ? 'Replacing…' : 'Replace it'}</button></div></>
       : <><p>You have two different budgets. Choose which one to keep. They can’t be combined, because rent or pay in both would count twice.</p>
           <div className="grid gap-3 lg:grid-cols-2">{([['browser', 'On this device', here], ['account', 'In your account', theirs]] as const).map(([k, title, x]) => <div key={k} className={box}><Facts title={title} s={x} today={today} /><button type="button" className="btn w-full bg-white" onClick={() => pick(k)}>Keep this one</button></div>)}</div></>}
@@ -55,15 +55,18 @@ type Ask = 'out' | 'delete' | 'erase' | 'restore' | null
 export function Account({ bare }: { bare?: boolean }) {
   const { open, today, sample, leaveSample, synced, replace, erase, news, tell } = useApp(), { state, linked } = useLedger(), { email, kind, label, text } = useSync()
   const [ask, setAsk] = useState<Ask>(null), [remove, setRemove] = useState(false), [word, setWord] = useState(''), [busy, setBusy] = useState(''), [err, setErr] = useState(''), [next, setNext] = useState<State | null>(null)
+  /** A prepared file the phone wouldn't save without another tap. */
+  const [ready, setReady] = useState<[string, object] | null>(null)
   const move = email && kind === 'separate' && state
   const act = async (name: string, f: () => Promise<string>, done?: string) => { setBusy(name); setErr(''); tell({}); const e = await f(); setBusy(''); if (e) return setErr(e); setAsk(null); if (done) tell({ done }) }
   const show = (a: Ask) => { setAsk(a === ask ? null : a); setRemove(false); setWord(''); setErr(''); tell({}) }
-  const save = () => act('save', async () => {
-    if (!email) { backup(today, state!); return '' }
+  const hand = async (name: string, x: object) => setReady(await backup(name, x) ? null : [name, x])
+  const save = () => ready ? hand(...ready) : act('save', async () => {
+    if (!email) { await hand(today, state!); return '' }
     const { data, err } = await accountData()
-    if (data) { backup(`account-data-${today}`, data); return '' }
+    if (data) { await hand(`account-data-${today}`, data); return '' }
     if (!state) return err!
-    backup(today, state); return `${err!.split(',')[0].replace(/\.$/, '')}. The file has what’s on this device instead.`
+    await hand(today, state); return `${err!.split(',')[0].replace(/\.$/, '')}. The file has what’s on this device instead.`
   })
   const also = <label className="check"><input type="checkbox" checked={remove} onChange={e => setRemove(e.target.checked)} />Also remove the budget from this device</label>
   const box = 'my-2 grid gap-3 rounded-[0.875rem] bg-key p-4', buttons = (yes: string, during: string, on: () => void, off = false, look = 'stop') => <div className="flex gap-2"><button type="button" className="btn flex-1 bg-white" disabled={!!busy} onClick={() => setAsk(null)}>Cancel</button><button type="button" className={`btn flex-1 ${look}`} disabled={!!busy || off} onClick={on}>{busy ? during : yes}</button></div>
@@ -77,7 +80,7 @@ export function Account({ bare }: { bare?: boolean }) {
     {email && (kind === 'offline' || kind === 'problem') && <button type="button" className="btn soft mb-6 w-full" onClick={() => soon(0)}>Try syncing again</button>}
     {move && <MoveBudget here={move} />}
     {(state || email) && <section className="mb-6"><H2>Your data</H2><ul>
-      <Row title={busy === 'save' ? 'Preparing…' : 'Download my data'} detail={email ? 'Everything in your account, as one file' : 'A backup you can restore on any device'} chevron onClick={() => { if (!busy) save() }} />
+      <Row title={busy === 'save' ? 'Preparing…' : ready ? 'Your file is ready' : 'Download my data'} detail={ready ? 'Tap to save it' : email ? 'Everything in your account, as one file' : 'A backup you can restore on any device'} chevron onClick={() => { if (!busy) save() }} />
       {move && <Row title="Download this device’s budget" detail="It isn’t in your account" chevron onClick={() => backup(`device-${today}`, state)} />}
       {state && !bare && <><Row title="Export entries" detail="A spreadsheet file (CSV)" chevron onClick={() => download('headroom.csv', toCsv(state), 'text/csv')} />
         <Row title="Restore a backup" detail={synced ? 'Replaces your budget on every device' : 'Replaces what’s on this device'} chevron accept=".json,application/json" onFile={async f => { show(null); setNext(null); try { setNext(await readBackup(f)); setAsk('restore') } catch (x) { setErr((x as Error).message) } }} />

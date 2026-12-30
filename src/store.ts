@@ -68,9 +68,17 @@ export function edit(next: State | null) {
 /** Clears this browser only, and forgets any account it was linked to. */
 export const clear = () => disk.update(() => signedOut(null, '')).then(() => hooks.saved())
 export const useLedger = () => useSyncExternalStore(f => { seers.add(f); return () => { seers.delete(f) } }, () => shown)
-export function download(name: string, text: string, type: string) {
+/** Saves a file. On a phone this is the share sheet, because a Home Screen app on iPhone opens a download over itself
+ *  with no way back. Resolves to false if the phone wants a fresh tap first, which happens when preparing the file took a while. */
+export async function download(name: string, text: string, type: string): Promise<boolean> {
+  const file = new File([text], name, { type })
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }) } catch (e) { return (e as Error).name === 'AbortError' } // closed without saving
+    return true
+  }
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([text], { type }))
+  a.href = URL.createObjectURL(file)
   a.download = name; a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+  return true
 }
