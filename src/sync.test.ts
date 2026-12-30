@@ -1,0 +1,152 @@
+// Runs the real migration on an embedded Postgres, with two simulated devices.
+import { test, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { PGlite } from '@electric-sql/pglite'
+import { autopost, emptyState, type State, type Tx } from './engine.ts'
+import { changes, eraseAll, fromRecords, signedOut, sync, toRecords, type Api, type Change, type Local, type Row } from './sync.ts'
+
+const eq: typeof assert.deepEqual = assert.deepEqual
+const A = '00000000-0000-0000-0000-00000000000a', B = '00000000-0000-0000-0000-00000000000b'
+let db: PGlite
+before(async () => {
+  db = new PGlite()
+  // The parts of Supabase the migration relies on, including its permissive default grants.
+  await db.exec(`create role anon; create role authenticated; create schema auth; grant usage on schema auth, public to anon, authenticated;
+    alter default privileges in schema public grant all on tables to anon, authenticated; alter default privileges in schema public grant all on functions to anon, authenticated;
+    create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.uid', true), '')::uuid $$;
+    create publication supabase_realtime;`)
+  await db.exec(readFileSync(new URL('../supabase/migrations/20261230000000_ledger.sql', import.meta.url), 'utf8'))
+})
+const as = <T,>(uid: string | null, sql: string, args: unknown[] = []) => db.transaction(async t => {
+  await t.exec(`set local role ${uid ? 'authenticated' : 'anon'}; set local request.uid = '${uid ?? ''}'`)
+  return (await t.query<T>(sql, args)).rows
+})
+const denied = (p: Promise<unknown>, re = /permission denied|Not signed in/) => assert.rejects(p, re)
+const fresh = async (u: string) => { await db.query('delete from auth.users where id = $1', [u]); await db.query('insert into auth.users values ($1)', [u]) }
+
+function device(uid: string, state: State | null = null) {
+  const d = {
+    l: signedOut(state, uid) as Local, online: true, during: undefined as undefined | (() => void),
+    api: {
+      pull: async (after: number, limit: number) => { if (!d.online) throw Error('offline'); return (await as<Row>(uid, 'select kind, id, data, deleted, rev from records where rev > $1 order by rev limit $2', [after, limit])).map(r => ({ ...r, rev: Number(r.rev) })) },
+      push: async (c: Change[]) => { const r = await as<Row>(uid, 'select * from push($1::jsonb)', [JSON.stringify(c)]); d.during?.(); d.during = undefined; return r.map(x => ({ ...x, rev: Number(x.rev) })) },
+    } satisfies Api,
+    sync: () => sync(d.api, () => d.l, l => { d.l = JSON.parse(JSON.stringify(l)) }),
+    edit: (f: (s: State) => State) => { d.l = { ...d.l, state: f(d.l.state!) } },
+    get s() { return d.l.state! },
+  }
+  return d
+}
+const tx = (id: string, o: Partial<Tx> = {}): Tx => ({ id, date: '2027-03-01', amount: 500, cat: 'eating', note: 'Lunch', ...o })
+const start = (o: Partial<State> = {}): State => ({ ...emptyState('GBP', '2027-01-01'), opening: 1000, ...o })
+const add = (t: Tx) => (s: State): State => ({ ...s, tx: [...s.tx, t] })
+async function pair(o: Partial<State> = {}) { await fresh(A); const a = device(A, start(o)), b = device(A); await a.sync(); await b.sync(); return [a, b] as const }
+
+test('privacy: only the owner can read, and nobody writes to the table directly', async () => {
+  await fresh(A); await fresh(B); const a = device(A, start({ tx: [tx('t1')] })), b = device(B); await a.sync(); await b.sync()
+  assert.equal(b.l.state, null)
+  assert.equal((await as(A, 'select * from records')).length, 16)
+  eq(await as(B, 'select * from records'), [])
+  for (const u of [B, A]) {
+    await denied(as(u, `update records set deleted = true`)); await denied(as(u, `delete from records`))
+    await denied(as(u, `insert into records values ('${A}', 'tx', 'x', '{}', true, 1)`))
+  }
+  await denied(as(null, 'select * from records')); await denied(as(null, `select * from push('[]')`)); await denied(as(null, 'select delete_account()'))
+  // B reuses A's ids: B gets their own row and A's is untouched.
+  await b.api.push([{ kind: 'tx', id: 't1', data: { date: '2027-01-01', amount: 1, cat: 'other', note: 'mine' }, deleted: false, base: 1 }])
+  await a.sync(); assert.equal(a.s.tx[0].note, 'Lunch')
+})
+test('a full ledger reaches a second device unchanged', async () => {
+  const s = start({ tx: [tx('t1'), tx('t2', { group: 'g' })], recs: [{ id: 'r', name: 'Rent', amount: 90000, cat: 'housing', freq: 'monthly', start: '2027-01-05', through: '2026-12-31' }],
+    goals: [{ id: 'g', name: 'Trip', target: 5000, initial: 0, start: '2027-01-01', due: '2028-02-01', saves: [{ id: 's', date: '2027-02-01', amount: 100 }] }] })
+  const [a, b] = await pair(s); eq(b.s, a.s); eq(fromRecords(toRecords(s)), s); eq(changes(a.l), []); eq(changes(b.l), [])
+})
+test('offline edits on both devices all survive', async () => {
+  const [a, b] = await pair({ tx: [tx('t0')] })
+  a.online = false; a.edit(add(tx('a1'))); await assert.rejects(a.sync()); assert.equal(changes(a.l).length, 1)
+  b.edit(s => ({ ...add(tx('b1'))(s), tx: [...s.tx.filter(t => t.id !== 't0'), tx('b1')] })); await b.sync()
+  a.online = true; await a.sync(); await b.sync()
+  eq(a.s.tx.map(t => t.id).sort(), ['a1', 'b1']); eq(b.s.tx.map(t => t.id).sort(), ['a1', 'b1'])
+})
+test('same entry edited twice: the last to arrive wins on both', async () => {
+  const [a, b] = await pair({ tx: [tx('t')] })
+  a.edit(s => ({ ...s, tx: [tx('t', { amount: 1 })] })); b.edit(s => ({ ...s, tx: [tx('t', { amount: 2 })] }))
+  await a.sync(); await b.sync(); await a.sync(); eq([a.s.tx[0].amount, b.s.tx[0].amount], [2, 2])
+})
+test('an edit made while saving is not lost', async () => {
+  const [a, b] = await pair({ tx: [tx('t')] })
+  a.edit(s => ({ ...s, tx: [tx('t', { amount: 1 })] })); a.during = () => a.edit(s => ({ ...s, tx: [tx('t', { amount: 9 })] }))
+  await a.sync(); assert.equal(a.s.tx[0].amount, 9); await a.sync(); await b.sync(); assert.equal(b.s.tx[0].amount, 9)
+})
+test('two devices recording the same rent make one entry, and a deleted one stays deleted', async () => {
+  const rent = { id: 'r', name: 'Rent', amount: 90000, cat: 'housing', freq: 'monthly' as const, start: '2027-01-05', through: '2026-12-31' }
+  const [a, b] = await pair({ recs: [rent] })
+  a.edit(s => autopost(s, '2027-01-06')); b.edit(s => autopost(s, '2027-01-07'))
+  await a.sync(); await b.sync(); await a.sync(); assert.equal(a.s.tx.length, 1); eq(a.s, b.s); assert.equal(a.s.recs[0].through, '2027-01-07')
+  // A deletes February's before B, offline since January, records it.
+  a.edit(s => autopost(s, '2027-02-06')); await a.sync(); a.edit(s => ({ ...s, tx: s.tx.slice(0, 1) })); await a.sync()
+  b.edit(s => autopost(s, '2027-02-06')); assert.equal(b.s.tx.length, 2); await b.sync(); await a.sync()
+  eq([a.s.tx.length, b.s.tx.length], [1, 1]); assert.equal(autopost(b.s, '2027-02-07').tx.length, 1)
+})
+test('undoing a synced delete brings the entry back everywhere', async () => {
+  const [a, b] = await pair({ tx: [tx('t')] }); const old = a.s
+  a.edit(s => ({ ...s, tx: [] })); await a.sync(); await b.sync(); assert.equal(b.s.tx.length, 0)
+  a.edit(() => old); await a.sync(); await b.sync(); assert.equal(b.s.tx.length, 1)
+})
+test('category deleted on one device while used on another falls back to Everything else', async () => {
+  const [a, b] = await pair()
+  a.edit(s => ({ ...s, cats: s.cats.filter(c => c.id !== 'eating') })); b.edit(add(tx('t')))
+  await a.sync(); await b.sync(); await a.sync(); await b.sync()
+  eq([a.s.tx[0].cat, b.s.tx[0].cat], ['other', 'other']); await a.sync(); eq([changes(a.l), changes(b.l)], [[], []])
+})
+test('categories added on both devices settle on one order', async () => {
+  const [a, b] = await pair(); const c = (id: string) => (s: State): State => ({ ...s, cats: s.cats.toSpliced(3, 0, { id, name: id, kind: 'expense', rollover: false, limits: Array(12).fill(0) }) })
+  a.edit(c('pets')); b.edit(c('kids')); for (let i = 0; i < 3; i++) { await a.sync(); await b.sync() }
+  eq(a.s.cats, b.s.cats); assert.equal(a.s.cats.length, 16); eq([changes(a.l), changes(b.l)], [[], []])
+})
+test('more rows than one page; erase clears every device; a device with no ledger never deletes', async () => {
+  const [a, b] = await pair({ tx: Array.from({ length: 1234 }, (_, i) => tx(`t${i}`)) })
+  assert.equal(b.s.tx.length, 1234)
+  b.l = { ...b.l, state: null }; eq(changes(b.l), [])
+  const all = eraseAll(a.l.base); for (let i = 0; i < all.length; i += 500) await a.api.push(all.slice(i, i + 500))
+  await a.sync(); assert.equal(a.l.state, null)
+  eq(await as(A, `select 1 from records where not deleted or data <> '{}'`), [])
+})
+test('the server refuses bad data, oversized batches and changes nothing when it does', async () => {
+  await fresh(A); const a = device(A), good = { kind: 'tx', id: 'ok', data: tx('x') as unknown as Record<string, unknown>, deleted: false, base: null }
+  for (const data of [{ ...tx('x'), amount: 1.5 }, { ...tx('x'), amount: -5 }, { ...tx('x'), amount: '5' }, { ...tx('x'), amount: 0 }, { ...tx('x'), date: 'soon' }, { ...tx('x'), note: 'x'.repeat(5000) }, {}])
+    await denied(a.api.push([good, { ...good, id: 'bad', data }]), /records_valid/)
+  await denied(a.api.push([{ ...good, kind: 'other' }]), /records_valid/)
+  await denied(a.api.push(Array(501).fill(good)), /500 changes/)
+  eq(await as(A, 'select 1 from records'), [])
+})
+test('deleting an account removes its data and nobody else\'s', async () => {
+  await fresh(A); await fresh(B); await device(A, start()).sync(); await device(B, start()).sync()
+  await as(A, 'select delete_account()')
+  eq((await db.query('select distinct user_id from records')).rows, [{ user_id: B }]); eq((await db.query('select id from auth.users')).rows, [{ id: B }])
+})
+test('a new device downloads a large ledger whose settings arrive on the last page', async () => {
+  const [a] = await pair({ tx: Array.from({ length: 1100 }, (_, i) => tx(`t${i}`)) })
+  a.edit(s => ({ ...s, opening: 7 })); await a.sync()
+  const c = device(A); await c.sync()
+  assert.equal(c.s.tx.length, 1100); assert.equal(c.s.opening, 7); eq(changes(c.l), [])
+  await a.sync(); assert.equal(a.s.tx.length, 1100)
+})
+test('random edits, deletes and offline spells always end identical', async () => {
+  let seed = 11; const rnd = (n: number) => (seed = seed * 16807 % 2147483647) % n
+  for (let round = 0; round < 25; round++) {
+    const ds = await pair({ tx: [tx('s1'), tx('s2')], recs: [{ id: 'r', name: 'Gym', amount: 100, cat: 'health', freq: 'weekly', start: '2027-01-01', through: '2026-12-31' }] })
+    for (let i = 0; i < 24; i++) {
+      const d = ds[rnd(2)], n = d.s.tx.length
+      ;[() => d.edit(add(tx(`n${i}`, { amount: 1 + rnd(99) }))), () => n && d.edit(s => ({ ...s, tx: s.tx.toSpliced(rnd(n), 1) })),
+        () => n && d.edit(s => { const k = rnd(n); return { ...s, tx: s.tx.map((t, j) => j === k ? { ...t, amount: 1 + rnd(99) } : t) } }),
+        () => d.edit(s => autopost(s, `2027-01-${String(1 + i).padStart(2, '0')}`)), () => d.edit(s => ({ ...s, opening: rnd(500) }))][rnd(5)]()
+      if (!rnd(3)) await d.sync()
+    }
+    for (let i = 0; i < 2; i++) for (const d of ds) await d.sync()
+    const sorted = (s: State) => ({ ...s, tx: s.tx.toSorted((a, b) => a.id < b.id ? -1 : 1) })
+    eq(sorted(ds[0].s), sorted(ds[1].s)); eq([changes(ds[0].l), changes(ds[1].l)], [[], []])
+  }
+})
