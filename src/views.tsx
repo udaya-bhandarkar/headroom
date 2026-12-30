@@ -156,9 +156,9 @@ export function Budget() {
 }
 
 export function More() {
-  const { s, today, current, sample } = useApp(), { r } = useMoney(), { email, label } = useSync(), day = activeDay(s, today), month = monthOf(day), due = total(dues(s, day, lastOf(month)).filter(d => !d.paid && !d.income))
+  const { s, today, current } = useApp(), { r } = useMoney(), { email, label } = useSync(), day = activeDay(s, today), month = monthOf(day), due = total(dues(s, day, lastOf(month)).filter(d => !d.paid && !d.income))
   const rows: [Route, string, string, typeof Target][] = [['bills', 'Bills', due ? `${r(due)} still due in ${monthName(month)}` : s.recs.length ? `All paid for ${monthName(month)}` : 'Rent, energy and subscriptions', CalendarDays], ['goals', 'Goals', s.goals.length ? `${r(goalsIn(s, month, today))} a month set aside` : 'Save towards something', Target],
-    ['year', 'Year', `${r(current.yearEnd)} forecast for 31 December`, ChartLine], ['account', 'Account and settings', sample ? 'Not used with sample data' : email ? label || 'Signed in' : 'Not signed in', UserRound]]
+    ['year', 'Year', `${r(current.yearEnd)} forecast for 31 December`, ChartLine], ['account', 'Account and settings', email ? label || 'Signed in' : 'Not signed in', UserRound]]
   return <Shell tab="more" title="More"><ul className="px-5 lg:max-w-xl lg:px-6">{rows.map(([to, name, detail, Icon]) => <Row key={to} title={name} detail={detail} chevron onClick={() => { location.hash = to }} lead={<span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-side"><Icon size={20} aria-hidden /></span>} />)}</ul></Shell>
 }
 

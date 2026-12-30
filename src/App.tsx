@@ -5,7 +5,6 @@ import { back, returned, useEmail } from './auth.ts'
 import { clear, edit, useLedger } from './store.ts'
 import { eraseEverywhere, useCloud } from './cloud.ts'
 import { rebase } from './sync.ts'
-import { SAMPLE_TODAY, sampleState } from './sample.ts'
 import { Bills, Budget, Entries, Goals, More, Today, Year } from './views.tsx'
 import { Account, Setup } from './account.tsx'
 import { CatDialog, GoalDialog, ImportDialog, OpeningDialog, RecDialog, SearchDialog, TxDialog } from './dialogs.tsx'
@@ -15,16 +14,16 @@ const routeNow = (): Route => { const h = location.hash.slice(1); return h in VI
 const Note = ({ children, alert }: { children: string; alert?: boolean }) => <main className="flex h-dvh items-center justify-center p-8 text-center text-lg"><p role={alert ? 'alert' : 'status'}>{children}</p></main>
 
 export function App() {
-  const { state: mine, linked, fail } = useLedger(), cloud = useCloud(), email = useEmail(), [demo, setDemo] = useState<State | null>(null)
-  const [real, setReal] = useState(localToday), [route, setRoute] = useState(routeNow), [dlg, setDlg] = useState<{ d: Open; n: number } | null>(null), [news, tell] = useState<News>({})
+  const { state: s, linked, fail } = useLedger(), cloud = useCloud(), email = useEmail()
+  const [today, setToday] = useState(localToday), [route, setRoute] = useState(routeNow), [dlg, setDlg] = useState<{ d: Open; n: number } | null>(null), [news, tell] = useState<News>({})
   const [toast, setToast] = useState<{ msg: string; undo?: [State, State]; n: number } | null>(null), [picked, setMonth] = useState<number | null>(null), [look, setLook] = useState<Look>({ text: '', all: false })
-  const sample = !!demo, today = sample ? SAMPLE_TODAY : real, s = demo ?? mine, live = useRef<State | null>(null)
+  const live = useRef<State | null>(null)
   live.current = s ?? null
   const month = picked ?? monthOf(s ? activeDay(s, today) : today), year = Math.floor(month / 12)
 
-  const put = useCallback((n: State) => { live.current = n; if (sample) setDemo(n); else edit(n) }, [sample])
+  const put = useCallback((n: State) => { live.current = n; edit(n) }, [])
   useEffect(() => { const f = () => { const r = routeNow(); setRoute(r); setDlg(null); if (r === 'today' || r === 'more') setMonth(null); if (r !== 'entries') setLook({ text: '', all: false }); if (r !== 'account') tell({}) }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
-  useEffect(() => { const f = () => setReal(localToday()), t = setInterval(f, 30000); document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f) } }, [])
+  useEffect(() => { const f = () => setToday(localToday()), t = setInterval(f, 30000); document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f) } }, [])
   useEffect(() => { if (s) { const n = autopost(s, today); if (n !== s) put(n) } }, [s, today, put])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 7000); return () => clearTimeout(t) }, [toast])
 
@@ -48,22 +47,21 @@ export function App() {
 
   const current = useMemo(() => s ? project(s, today) : null, [s, today])
   const p = useMemo(() => !s || !current || year === current.year ? current : project(s, today, year), [s, today, year, current])
-  if (fail && mine === undefined) return <Note alert>{fail}</Note>
-  if (mine === undefined) return null
+  if (fail && s === undefined) return <Note alert>{fail}</Note>
+  if (s === undefined) return null
   // Find out what the account holds before offering to start a new budget.
   if (!s && (cloud.kind === 'linking' || back && email === undefined)) return <Note>Checking your account…</Note>
   // No budget yet, so only the parts of the context the account screen needs.
-  if (!s || !p || !current) return <AppCtx.Provider value={{ open, today, news, tell, sample: false, synced: false } as unknown as Ctx}>{route === 'account' ? <Account bare />
-    : <Setup today={real} linked={!!email && !!linked} done={n => { edit(n); navigator.storage?.persist?.(); setMonth(null) }} sample={c => { setDemo(sampleState(c)); setMonth(null); go('today') }} />}</AppCtx.Provider>
+  if (!s || !p || !current) return <AppCtx.Provider value={{ open, today, news, tell, synced: false } as unknown as Ctx}>{route === 'account' ? <Account bare />
+    : <Setup today={today} linked={!!email && !!linked} done={n => { edit(n); navigator.storage?.persist?.(); setMonth(null) }} />}</AppCtx.Provider>
 
   const ctx: Ctx = {
-    s, today, sample, p, current, open, go, month, setMonth, look, setLook, news, tell,
+    s, today, p, current, open, go, month, setMonth, look, setLook, news, tell,
     show: t => { setMonth(monthOf(t.date)); setLook({ text: '', all: false, sel: t.id, open: true }); go('entries') },
     synced: !!email && !!linked && cloud.kind !== 'separate',
     up: (f, msg, undo) => { const was = live.current!, now = f(was); put(now); if (msg) setToast({ msg, undo: undo ? [now, was] : undefined, n: Date.now() }) },
     replace: n => { edit(n); setToast({ msg: 'Backup restored', n: Date.now() }) },
     erase: async () => { if (ctx.synced) return eraseEverywhere(); await clear(); return '' },
-    leaveSample: () => { setDemo(null); setMonth(null); setToast(null); go('today') },
   }
   const View = VIEWS[route], d = dlg?.d
   return <AppCtx.Provider value={ctx}>

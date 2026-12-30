@@ -45,7 +45,7 @@ function MoveBudget({ here }: { here: State }) {
 type Ask = 'out' | 'delete' | 'erase' | 'restore' | null
 /** Also shown with `bare` before there is a budget, for managing the account alone. */
 export function Account({ bare }: { bare?: boolean }) {
-  const { open, today, sample, leaveSample, synced, replace, erase, news, tell } = useApp(), { state, linked } = useLedger(), { email, kind, label, text } = useSync()
+  const { open, today, synced, replace, erase, news, tell } = useApp(), { state, linked } = useLedger(), { email, kind, label, text } = useSync()
   const [ask, setAsk] = useState<Ask>(asked.out ? 'out' : null), [remove, setRemove] = useState(false), [word, setWord] = useState(''), [busy, setBusy] = useState(''), [err, setErr] = useState(''), [next, setNext] = useState<State | null>(null)
   useEffect(() => { asked.out = false }, [])
   /** A prepared file the phone wouldn't save without another tap. */
@@ -65,7 +65,6 @@ export function Account({ bare }: { bare?: boolean }) {
   const box = 'my-2 grid gap-3 rounded-xl bg-side p-4', buttons = (yes: string, during: string, on: () => void, off = false, look = 'stop') => <div className="flex gap-2"><button type="button" className="btn flex-1 bg-white" disabled={!!busy} onClick={() => setAsk(null)}>Cancel</button><button type="button" className={`btn flex-1 ${look}`} disabled={!!busy || off} onClick={on}>{busy ? during : yes}</button></div>
   const typed = <Field label="Type delete to confirm"><input className="box bg-white" value={word} autoComplete="off" autoCapitalize="none" onChange={e => setWord(e.target.value)} /></Field>, sure = word.trim().toLowerCase() === 'delete'
   const page = (a: string, b: string, body: ReactNode) => <Shell bare={bare} tab="account" title="Account and settings"><div className="border-t border-line px-5 pt-5 pb-10 lg:px-6"><p className="text-xl font-semibold tracking-tight break-words">{a}</p><p role="status" className="mb-6 text-quiet">{b}</p>{body}</div></Shell>
-  if (sample) return page('Sample data', 'Made-up figures. Your own budget isn’t affected.', <button type="button" className="btn main w-full lg:w-60" onClick={leaveSample}>{state ? 'Back to my budget' : 'Set up my budget'}</button>)
   return page(email === undefined ? 'Checking your account…' : email ?? 'Not signed in', !email ? 'Your entries are saved on this device' : `${label || 'Signed in'}. ${!state && kind === 'synced' ? 'Your account has no budget yet.' : text}`.replace(/^Offline\. |^Synced\. (?=Your)/, ''), <div className="grid items-start gap-x-16 gap-y-2 lg:max-w-5xl lg:grid-cols-2"><div>
     {news.done && <p role="status" className="mb-5 rounded-xl bg-side p-4 ">{news.done}</p>}
     {email === null && <section className="mb-6 grid gap-2"><p className="mb-1 ">{linked ? 'Sign in again to carry on syncing.' : 'Sign in to use your budget on more than one device. It works without an account too.'}</p><GoogleButton key={String(news.failed)} failed={news.failed} />
@@ -97,10 +96,10 @@ export function Account({ bare }: { bare?: boolean }) {
 
 const CUR = ['GBP', 'EUR', 'USD', 'INR', 'AUD', 'CAD', 'NZD', 'SGD', 'AED', 'CHF', 'SEK', 'ZAR', 'JPY']
 const BY: Record<string, string> = { GB: 'GBP', US: 'USD', IN: 'INR', AU: 'AUD', CA: 'CAD', NZ: 'NZD', SG: 'SGD', AE: 'AED', CH: 'CHF', SE: 'SEK', ZA: 'ZAR', JP: 'JPY', IE: 'EUR', DE: 'EUR', FR: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR' }
-export function Setup({ today, done, sample, linked }: { linked: boolean; today: string; done: (s: State) => void; sample: (cur: string) => void }) {
+export function Setup({ today, done, linked }: { linked: boolean; today: string; done: (s: State) => void }) {
   const [cur, setCur] = useState(BY[navigator.language.split('-')[1]] ?? 'GBP'), [err, setErr] = useState(''), [when, setWhen] = useState('last'), [lost, setLost] = useState(''), email = useEmail(), symbol = new Intl.NumberFormat(undefined, { style: 'currency', currency: cur }).formatToParts(0).find(p => p.type === 'currency')!.value
   return <main className="flex h-dvh flex-col overflow-y-auto lg:grid lg:grid-cols-2">
-    <section className="flex shrink-0 flex-col justify-between gap-8 bg-action px-6 pt-[max(calc(env(safe-area-inset-top)+0.75rem),2rem)] pb-8 text-white lg:p-20"><p className="flex items-center gap-2.5 text-xl font-semibold tracking-tight"><Mark className="size-8 rounded-lg ring-1 ring-white/30" />Headroom</p><div><h1 className="max-w-[11em] text-[2.5rem] leading-[1.03] font-[650] tracking-[-0.045em] lg:text-6xl">Know what’s safe to spend today</h1><p className="mt-4 max-w-[30em] text-lg">Your bills and goals come out first. What’s left is shared across the days until your next month starts.</p></div><p className="max-w-[34em] max-lg:hidden">It works without an account. Sign in only if you want your budget on more than one device.</p></section>
+    <section className="flex shrink-0 flex-col justify-between gap-8 bg-action px-6 pt-[max(calc(env(safe-area-inset-top)+0.75rem),2rem)] pb-8 text-white lg:p-20"><p className="flex items-center gap-2.5 text-xl font-semibold tracking-tight"><Mark className="size-8 rounded-lg ring-1 ring-white/30" />Headroom</p><h1 className="max-w-[11em] lg:my-auto text-[2.5rem] leading-[1.03] font-[650] tracking-[-0.045em] lg:text-6xl">Know what’s safe to spend today</h1></section>
     <section className="mx-auto w-full max-w-md px-6 pt-7 pb-[max(env(safe-area-inset-bottom),2rem)] lg:self-center">
       <form onSubmit={e => {
         e.preventDefault()
@@ -125,7 +124,6 @@ export function Setup({ today, done, sample, linked }: { linked: boolean; today:
         {email === null ? <><p className="note">Have an account, or want to sync your devices?</p><GoogleButton /></>
           : email && <><p className="note break-words">Signed in as {email}. {linked ? 'The budget you start here will sync to your account.' : 'Your account can’t be reached, so a budget started now stays on this device.'}</p>
             <div className="flex gap-2">{!linked && <button type="button" className="btn flex-1" onClick={() => soon(0)}>Try again</button>}<a href="#account" className="btn flex-1">Manage account</a></div></>}
-        <div className="flex gap-2"><button type="button" onClick={() => sample(cur)} className="btn flex-1 px-2">Try sample data</button>
-        <label className="btn flex-1 px-2 has-[:focus-visible]:outline-2">Restore a backup<input type="file" className="sr-only" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; setLost(''); if (f) try { done(await readBackup(f)) } catch (x) { setLost((x as Error).message) } }} /></label></div><Err>{lost}</Err></div>
+        <label className="btn px-2 has-[:focus-visible]:outline-2">Restore a backup<input type="file" className="sr-only" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; setLost(''); if (f) try { done(await readBackup(f)) } catch (x) { setLost((x as Error).message) } }} /></label><Err>{lost}</Err></div>
     </section></main>
 }

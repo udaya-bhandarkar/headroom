@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { UserRound } from 'lucide-react'
 import { signIn } from './auth.ts'
 import { useSync } from './cloud.ts'
-import { useApp, type Route } from './ctx.tsx'
+import { type Route } from './ctx.tsx'
 import { Err } from './ui.tsx'
 
 const NO = "Sign-in didn't finish, so nothing has changed. You can try again."
@@ -19,17 +19,17 @@ export function GoogleButton({ failed }: { failed?: boolean }) {
 export const ask = { out: false }
 
 export function Profile({ tab }: { tab: Route }) {
-  const { sample, leaveSample } = useApp(), { email, kind, label, text } = useSync(), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null)
-  const inn = !!email && !sample, trouble = kind === 'problem' || kind === 'separate' || kind === 'offline', close = () => box.current?.hidePopover()
+  const { email, kind, label, text } = useSync(), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null)
+  const inn = !!email, trouble = kind === 'problem' || kind === 'separate' || kind === 'offline', close = () => box.current?.hidePopover()
   const line = 'flex min-h-11 items-center rounded-lg px-3 hover:bg-side lg:min-h-9'
   return <>
-    <button ref={button} type="button" popoverTarget="profile" aria-label={inn ? `Profile, signed in as ${email}${label && `, ${label}`}` : sample ? 'Profile, sample data' : email === null ? 'Profile, not signed in' : 'Profile'} className={`relative flex size-11 shrink-0 items-center justify-center rounded-full lg:size-9 ${inn ? 'bg-action font-semibold text-white' : 'border border-edge bg-white hover:bg-side'}`}>
+    <button ref={button} type="button" popoverTarget="profile" aria-label={inn ? `Profile, signed in as ${email}${label && `, ${label}`}` : email === null ? 'Profile, not signed in' : 'Profile'} className={`relative flex size-11 shrink-0 items-center justify-center rounded-full lg:size-9 ${inn ? 'bg-action font-semibold text-white' : 'border border-edge bg-white hover:bg-side'}`}>
       {inn ? <>{email[0].toUpperCase()}<span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-white ${trouble ? 'bg-warn' : 'bg-[#2f9e5b]'}`} /></> : <UserRound size={18} aria-hidden />}</button>
     <div ref={box} id="profile" popover="auto" role="dialog" aria-label="Profile" onBeforeToggle={() => { const r = button.current!.getBoundingClientRect(); Object.assign(box.current!.style, { top: `${r.bottom + 6}px`, right: `${document.documentElement.clientWidth - r.right}px` }) }}
       className="fixed inset-auto m-0 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-edge bg-white p-2 text-ink shadow-raised">
-      <div className="grid gap-1 px-3 pt-2 pb-3"><p className="font-semibold break-words">{sample ? 'Sample data' : email === undefined ? 'Checking your account…' : email ?? 'Not signed in'}</p>
-        <p className="text-sm text-quiet">{sample ? 'Made-up figures. Leave the sample to sign in or use your own budget.' : inn ? <>{label && <b className={`font-medium ${trouble ? 'text-warn' : 'text-gain'}`}>{label.replace(/([^…])$/, '$1.')} </b>}{text}</> : 'Your budget is saved on this device only. Sign in to use it on your other devices too.'}</p>
-        {sample ? <button type="button" className="btn mt-2" onClick={leaveSample}>Leave sample</button> : email === null && <div className="mt-2 grid gap-2"><GoogleButton /></div>}</div>
+      <div className="grid gap-1 px-3 pt-2 pb-3"><p className="font-semibold break-words">{email === undefined ? 'Checking your account…' : email ?? 'Not signed in'}</p>
+        <p className="text-sm text-quiet">{inn ? <>{label && <b className={`font-medium ${trouble ? 'text-warn' : 'text-gain'}`}>{label.replace(/([^…])$/, '$1.')} </b>}{text}</> : 'Your budget is saved on this device only. Sign in to use it on your other devices too.'}</p>
+        {email === null && <div className="mt-2 grid gap-2"><GoogleButton /></div>}</div>
       <div className="border-t border-line pt-2"><a href="#account" onClick={close} className={line}>Account and settings</a>
         {inn && tab !== 'account' && <a href="#account" onClick={() => { ask.out = true; close() }} className={line}>Sign out</a>}</div></div></>
 }

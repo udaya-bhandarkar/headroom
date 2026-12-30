@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CalendarDays, ChartLine, ChartPie, ChevronLeft, CloudAlert, CloudOff, Ellipsis, FlaskConical, List, Plus, Search, Sun, Target, UserRound } from 'lucide-react'
+import { CalendarDays, ChartLine, ChartPie, ChevronLeft, CloudAlert, CloudOff, Ellipsis, List, Plus, Search, Sun, Target, UserRound } from 'lucide-react'
 import { activeDay, isEveryday, monthName, monthOf } from './engine.ts'
 import { useApp, useMoney, type Route } from './ctx.tsx'
 import { Bar, Mark, Sheet, useWide } from './ui.tsx'
@@ -41,13 +41,12 @@ export const NewEntry = () => { const { open } = useApp(); return <button type="
 export function Shell({ tab, title, mid, actions, children, aside, label = 'Details', sheet, onClose, bare }: {
   tab: Route; title: string; mid?: ReactNode; actions?: ReactNode; children: ReactNode; aside?: ReactNode; label?: string; sheet?: boolean; onClose?: () => void; bare?: boolean
 }) {
-  const { open, sample, leaveSample } = useApp(), { kind, label: sync } = useSync(), wide = useWide()
+  const { open } = useApp(), { kind, label: sync } = useSync(), wide = useWide()
   const phone = PHONE.map(([to, name, Icon]) => { const on = to === tab || to === 'more' && !PHONE.some(x => x[0] === tab); return <a key={to} href={`#${to}`} aria-current={on ? 'page' : undefined} className={`flex h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium ${on ? 'text-action' : 'text-quiet'}`}><Icon size={23} strokeWidth={on ? 2.2 : 1.8} aria-hidden />{name}</a> })
   const strip = 'flex min-h-10 shrink-0 items-center gap-2 border-b border-[#f0dcae] bg-[#fff6df] px-5 text-left text-sm lg:px-6'
   // Across the whole window on a laptop. On a phone it scrolls away with the page.
   const top = <>
-      {sample ? <button type="button" onClick={leaveSample} className={strip}><FlaskConical size={16} aria-hidden className="shrink-0" /><span>Sample data, set on 17 June 2027. <u>Leave</u></span></button>
-        : kind === 'offline' ? <p role="status" className={strip}><CloudOff size={16} aria-hidden className="shrink-0" />Offline. Changes are saved here and will sync later.</p>
+      {kind === 'offline' ? <p role="status" className={strip}><CloudOff size={16} aria-hidden className="shrink-0" />Offline. Changes are saved here and will sync later.</p>
         : (kind === 'problem' || kind === 'separate') && tab !== 'account' && <a href="#account" className={strip}><CloudAlert size={16} aria-hidden className="shrink-0" /><span>{sync}. <u>See why</u></span></a>}
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-5 pt-3 pb-2.5 lg:min-h-16 lg:px-6 lg:py-3">
         {(bare || !wide && !PHONE.some(x => x[0] === tab)) && <a href={bare ? '#today' : '#more'} aria-label="Back" className="-mr-1 -ml-3 flex size-11 items-center justify-center"><ChevronLeft size={24} aria-hidden /></a>}

@@ -10,7 +10,7 @@ export type News = { failed?: boolean; done?: string }
 /** What the entries screen shows: words to match, every month or one, and the entry picked. `open` shows it on a phone. */
 export type Look = { text: string; all: boolean; sel?: string; open?: boolean }
 export type Ctx = {
-  s: State; today: string; sample: boolean
+  s: State; today: string
   /** The year being looked at, and the year today falls in. */
   p: Projection; current: Projection
   up: (f: (s: State) => State, msg?: string, undo?: boolean) => void
@@ -26,7 +26,6 @@ export type Ctx = {
   erase: () => Promise<string>
   /** The budget is linked to the account signed in here, so changes reach every device. */
   synced: boolean
-  leaveSample: () => void
   news: News; tell: (n: News) => void
 }
 export const AppCtx = createContext<Ctx>(null!)
