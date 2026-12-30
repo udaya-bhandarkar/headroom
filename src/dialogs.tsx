@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { clampDate, defaultCats, digitsOf, emptyState, FIRST, FIXED_CATS, guessCat, guessMapping, idx, importRows, inYear, iso, kindOf, LAST, MONTHS, parseCsv, shift, toCsv, uid, validate, validDate, type Cat, type Freq, type Goal, type Kind, type Mapping, type Rec, type State, type Tx } from './engine.ts'
 import { CatSelect, fmtDate, Modal, MoneyInput, useApp, useMoney, type Route } from './ctx.tsx'
 import { DateField, Icon, Info, type IconName } from './ui.tsx'
 import { FREQ, TxRow } from './views.tsx'
 import { download } from './store.ts'
+import { returned, signIn, useEmail } from './auth.ts'
 
 const Err = ({ children }: { children: string }) => children ? <p className="bad" role="alert">{children}</p> : null
 const phone = () => matchMedia('(max-width: 700px)').matches
@@ -164,10 +165,33 @@ export async function readBackup(f: File): Promise<State> {
   try { x = JSON.parse(await f.text()) } catch { throw new Error("This backup can't be read: it is not a JSON file.") }
   return validate(x)
 }
+const FAILED = "Sign-in didn't finish, so nothing has changed. You can try again."
+/** Google's own button design: their logo, colours and wording. */
+function GoogleButton({ failed }: { failed?: boolean }) {
+  const [err, setErr] = useState(failed ? FAILED : '')
+  return <><button type="button" className="google" onClick={async () => { setErr(''); setErr(await signIn()) }}>
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" /><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" /><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" /><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" /></svg>
+    Continue with Google</button><Err>{err}</Err></>
+}
+export function AccountDialog({ failed }: { failed?: boolean }) {
+  const { open } = useApp(), email = useEmail()
+  return <Modal title={email ? 'Your account' : 'Sign in to Ledger'}>
+    {email ? <p>Signed in as <b>{email}</b>. Syncing isn't available yet, so your entries are still saved only in this browser.</p>
+      : <><p>An account is optional. Everything works without one.</p><GoogleButton failed={failed} />
+        <small>Google shares your name, email address and profile picture to create your account. Syncing isn't available yet, so your entries stay in this browser.</small></>}
+    <footer><button onClick={() => open(null)}>{email ? 'Close' : 'Continue without an account'}</button></footer>
+  </Modal>
+}
+function SetupAccount() {
+  const email = useEmail(), [failed, setFailed] = useState(false)
+  useEffect(() => { returned.then(r => setFailed(r === 'failed')) }, [])
+  return email === undefined ? null : <div className="account">{email ? <p>Signed in as {email}</p> : <><GoogleButton key={+failed} failed={failed} /><small>Optional. Everything works without an account.</small></>}</div>
+}
 export function SettingsDialog() {
-  const { s, up, open, today, sample, replace } = useApp(), { m } = useMoney(), [next, setNext] = useState<State | null>(null), [err, setErr] = useState(''), [erase, setErase] = useState(false)
+  const { s, up, open, today, sample, replace } = useApp(), { m } = useMoney(), email = useEmail(), [next, setNext] = useState<State | null>(null), [err, setErr] = useState(''), [erase, setErase] = useState(false)
   const [open0, setOpen0] = useState(s.opening), [neg, setNeg] = useState(s.opening < 0)
   return <Modal title="Settings and data">
+    {!sample && email !== undefined && <><h3>Account</h3>{email ? <p>Signed in as <b>{email}</b></p> : <div className="acts"><button onClick={() => open({ k: 'account' })}>Sign in</button><small>Optional</small></div>}</>}
     <h3>Opening balance</h3><div className="cols"><label>Money on {fmtDate(s.start, { day: 'numeric', month: 'long' })}<MoneyInput id="o-bal" label="Opening balance" value={Math.abs(open0)} onCommit={n => { setOpen0(neg ? -n : n); up(s => ({ ...s, opening: neg ? -n : n }), 'Opening balance saved', true) }} /></label>
       <label className="check"><input type="checkbox" checked={neg} onChange={e => { setNeg(e.target.checked); const v = Math.abs(open0) * (e.target.checked ? -1 : 1); setOpen0(v); up(s => ({ ...s, opening: v }), 'Opening balance saved', true) }} />Overdrawn</label></div>
     <h3>Backup</h3><p>{sample ? 'You are in the sample year. Your own ledger is not affected.' : 'Your ledger exists only in this browser. Clearing site data erases it, so keep a backup.'}</p>
@@ -190,7 +214,7 @@ const BY: Record<string, string> = { GB: 'GBP', US: 'USD', IN: 'INR', AU: 'AUD',
 export function Setup({ today, done, sample }: { today: string; done: (s: State) => void; sample: (cur: string) => void }) {
   const [cur, setCur] = useState(BY[navigator.language.split('-')[1]] ?? 'GBP'), [err, setErr] = useState('')
   const start = fmtDate(clampDate(today), { day: 'numeric', month: 'long' })
-  return <main className="setup"><div className="intro"><h1>Your 2027 ledger</h1><p>See what's safe to spend today, and where you'll be on 31 December.</p><button onClick={() => sample(cur)}>Explore a sample year</button>
+  return <main className="setup"><div className="intro"><h1>Your 2027 ledger</h1><p>See what's safe to spend today, and where you'll be on 31 December.</p><button onClick={() => sample(cur)}>Explore a sample year</button><SetupAccount />
     <label className="file">Or restore a backup<input id="setup-restore" type="file" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { done(await readBackup(f)) } catch (x) { setErr((x as Error).message) } }} /></label></div>
     <form onSubmit={e => {
       e.preventDefault()

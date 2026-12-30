@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { autopost, clampDate, localToday, monthOf, project, validate, type State } from './engine.ts'
 import { AppCtx, type Ctx, type Dialog, type Route } from './ctx.tsx'
+import { returned, useEmail } from './auth.ts'
 import { load, onOtherTab, save } from './store.ts'
 import { SAMPLE_TODAY, sampleState } from './sample.ts'
 import { Icon, Tooltip } from './ui.tsx'
 import { Strip } from './Strip.tsx'
 import { Budget, Goals, Recurring, Review, Today, Transactions, Year } from './views.tsx'
-import { CatDialog, DayDialog, GoalDialog, ImportDialog, MoreDialog, RecDialog, SaveDialog, SettingsDialog, Setup, TxDialog } from './dialogs.tsx'
+import { AccountDialog, CatDialog, DayDialog, GoalDialog, ImportDialog, MoreDialog, RecDialog, SaveDialog, SettingsDialog, Setup, TxDialog } from './dialogs.tsx'
 
 const VIEWS = { today: Today, year: Year, budget: Budget, transactions: Transactions, recurring: Recurring, goals: Goals, review: Review }
 const NAV: [Route, string][] = [['today', 'Today'], ['year', 'Year'], ['budget', 'Budget'], ['transactions', 'Transactions'], ['recurring', 'Recurring'], ['goals', 'Goals'], ['review', 'Review']]
@@ -31,7 +32,12 @@ export function App() {
   useEffect(() => { if (s) { const n = autopost(s, today); if (n !== s) put(n) } }, [s, today, put])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 7000); return () => clearTimeout(t) }, [toast])
 
+  const email = useEmail()
   const open = useCallback((d: Dialog | null) => setDlg(d && { d, n: Date.now() }), [])
+  useEffect(() => { returned.then(r => {
+    if (r === 'in') setToast({ msg: "You're signed in", n: Date.now() })
+    if (r === 'failed') open({ k: 'account', failed: true })
+  }) }, [open])
   const go = useCallback((r: Route) => { location.hash = r }, [])
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
@@ -45,7 +51,7 @@ export function App() {
   const p = useMemo(() => s ? project(s, today) : null, [s, today])
   if (fail && mine === undefined) return <main className="setup"><p className="bad" role="alert">{fail}</p></main>
   if (mine === undefined) return null
-  if (!s || !p) return <Setup today={real} done={n => { setMine(n); persist(n); navigator.storage?.persist?.(); setMonth(monthOf(clampDate(real))) }} sample={c => { setDemo(sampleState(c)); setMonth(monthOf(SAMPLE_TODAY)); location.hash = 'today' }} />
+  if (!s || !p) return <Setup today={real} done={n => { setDlg(null); setMine(n); persist(n); navigator.storage?.persist?.(); setMonth(monthOf(clampDate(real))) }} sample={c => { setDlg(null); setDemo(sampleState(c)); setMonth(monthOf(SAMPLE_TODAY)); location.hash = 'today' }} />
 
   const ctx: Ctx = {
     s, today, sample, p, open, go, month, setMonth,
@@ -58,7 +64,7 @@ export function App() {
       <nav aria-label="Main">{NAV.map(([r, n]) => <a key={r} href={`#${r}`} aria-current={r === route ? 'page' : undefined}><Icon n={r} />{n}</a>)}</nav>
       {sample && <span className="sample" data-tip="Made-up figures, set on 17 June. Your own ledger is not affected.">Sample</span>}
       {sample ? <button onClick={() => { setDemo(null); setMonth(monthOf(clampDate(real))); setToast(null) }}>{mine ? 'My ledger' : 'Set up mine'}</button>
-        : <button className="icon" aria-label="Settings" data-tip="Settings and data" onClick={() => open({ k: 'settings' })}><Icon n="settings" /></button>}</div>
+        : <>{email === null && <button onClick={() => open({ k: 'account' })}>Sign in</button>}<button className="icon" aria-label="Settings" data-tip="Settings and data" onClick={() => open({ k: 'settings' })}><Icon n="settings" /></button></>}</div>
       <div className="wrap"><Strip /></div></header>
     {fail && <p className="wrap notice bad" role="alert">{fail}</p>}
     <main className="wrap"><View /></main>
@@ -67,7 +73,7 @@ export function App() {
       <a href="#transactions" aria-current={route === 'transactions' ? 'page' : undefined}><Icon n="transactions" size={20} />Entries</a><button aria-current={/year|recurring|goals|review/.test(route) ? 'page' : undefined} onClick={() => open({ k: 'more' })}><Icon n="more" size={20} />Menu</button></nav>
     <div className="toast" role="status">{toast && <div key={toast.n}><span>{toast.msg}</span>{toast.back && <button onClick={() => { put(toast.back!); setToast(null) }}>Undo</button>}</div>}</div>
     {d && <div key={dlg!.n}>{d.k === 'tx' ? <TxDialog id={d.id} date={d.date} /> : d.k === 'day' ? <DayDialog date={d.date} /> : d.k === 'cat' ? <CatDialog id={d.id} /> : d.k === 'rec' ? <RecDialog rec={d.rec} /> : d.k === 'goal' ? <GoalDialog goal={d.goal} />
-      : d.k === 'save' ? <SaveDialog goal={d.goal} /> : d.k === 'import' ? <ImportDialog /> : d.k === 'settings' ? <SettingsDialog /> : <MoreDialog />}</div>}
+      : d.k === 'save' ? <SaveDialog goal={d.goal} /> : d.k === 'import' ? <ImportDialog /> : d.k === 'settings' ? <SettingsDialog /> : d.k === 'account' ? <AccountDialog failed={d.failed} /> : <MoreDialog />}</div>}
     <Tooltip />
   </AppCtx.Provider>
 }

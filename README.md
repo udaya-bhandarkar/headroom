@@ -12,4 +12,5 @@ Local-first budget and expense tracker for 2027. Data lives in this browser's In
 
 - `supabase/migrations/`: database table, access rules and functions. Apply in the Supabase SQL editor.
 - `src/sync.ts`: offline-first sync, not connected to the app yet.
+- `src/auth.ts`: optional Google sign-in. The app works fully without it.
 - `.env`: project URL and publishable key. Both are public; never put a secret key here.
