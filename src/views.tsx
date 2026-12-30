@@ -24,13 +24,13 @@ function Timeline({ day, onPick }: { day: string; onPick: (d: string) => void })
   const upTo = everyday(s, month, days).upTo, spent = upTo.map((v, i) => v - (upTo[i - 1] ?? 0)), top = Math.max(...spent, 1), due = dues(s, iso(monthStart(month)), lastOf(month))
   const path = (a: number, b: number) => bal.slice(a, b + 1).map((v, i) => `${i ? 'L' : 'M'}${x(a + i)} ${y(v)}`).join(''), at = Math.max(0, now)
   useEffect(() => { const now = document.getElementById('now'), box = now?.closest('.overflow-x-auto'); if (now && box) { const a = now.getBoundingClientRect(), b = box.getBoundingClientRect(); box.scrollLeft += a.left + a.width / 2 - b.left - b.width / 2 } }, [])
-  return <div className="mt-2.5 overflow-x-auto max-lg:-mx-5 max-lg:px-5"><div className="relative flex h-80 min-w-[46rem] overflow-hidden rounded-xl border border-line">
+  return <div className="mt-2.5 overflow-x-auto max-lg:-mx-5 max-lg:px-5 lg:min-h-52 lg:flex-1"><div className="relative flex h-80 min-w-[46rem] overflow-hidden rounded-xl border border-line lg:h-full lg:min-w-0">
     {bal.map((b, i) => { const d = iso(monthStart(month) + i), here = due.filter(x => x.date === d); return <button key={d} id={i === now ? 'now' : undefined} type="button" aria-pressed={d === day} aria-label={`${fmtDate(d, { weekday: 'long', ...LONG })}. ${i <= now ? `${r(spent[i])} everyday spending` : 'Still to come'}${here.length ? `. ${here.map(h => h.name).join(', ')}` : ''}. ${r(b)} in hand`} onClick={() => onPick(d)}
       className={`relative min-w-0 flex-1 border-l pt-2 focus-visible:-outline-offset-2 ${i && (monthStart(month) + i + 3) % 7 === 0 ? 'border-line' : 'border-transparent'} ${d === day ? 'bg-pick' : 'hover:bg-panel'}`}>
       <span className="absolute inset-x-0 top-2 flex flex-col items-center gap-1">{here.slice(0, 3).map((h, k) => <span key={k} title={`${h.name} ${r(h.amount)}`} className={h.paid ? '' : `rounded-md ring-2 ${h.income ? 'ring-gain/55' : 'ring-warn/55'}`}><Logo note={h.name} cat={h.rec.cat} className="size-[1.375rem] rounded-md" /></span>)}</span>
-      <span aria-hidden className="absolute inset-x-[20%] bottom-8 rounded-t-[3px] bg-soft" style={{ height: `${spent[i] / top * 4.5}rem` }} />
+      <span aria-hidden className="absolute inset-x-[20%] bottom-8 rounded-t-[3px] bg-soft" style={{ height: `${spent[i] / top * 22.5}%` }} />
       <span className={`absolute inset-x-0 bottom-1.5 text-[0.8125rem] ${i === now ? 'font-bold text-action' : i > now ? 'text-quiet' : ''}`}>{i + 1}</span></button> })}
-    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-24 h-24">
+    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-[30%] h-[30%]">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full overflow-visible">{now >= 0 && <path d={path(0, at)} stroke="#1b1d22" strokeWidth={2.5} {...stroke} />}{at < days - 1 && <path d={path(at, days - 1)} stroke="#5c616c" strokeWidth={2} strokeDasharray="2 6" {...stroke} />}</svg>
       {now >= 0 && <><span className="absolute size-3 -translate-1/2 rounded-full bg-action ring-3 ring-white" style={{ left: `${x(at)}%`, top: `${y(bal[at])}%` }} />
         <span className={`absolute rounded bg-white/85 px-1 text-[0.8125rem] font-semibold ${x(at) > 90 ? '-translate-x-full' : x(at) < 10 ? '' : '-translate-x-1/2'}`} style={{ left: `${x(at)}%`, top: `calc(${y(bal[at])}% - 2rem)` }}>{r(bal[at])}</span></>}
@@ -47,10 +47,11 @@ function DayPanel({ day }: { day: string }) {
     <button type="button" className="btn mt-4 w-full" onClick={() => open({ k: 'tx', date: day })}>Add to this day</button></>
 }
 
+/** A summary. On a laptop it all fits without scrolling: the chart takes whatever height is left. */
 export function Today() {
   const { s, today, open, show } = useApp(), { m, r } = useMoney(), wide = useWide(), day = activeDay(s, today), k = safeToSpend(s, today), name = monthName(k.m), n = +day.slice(8), [pick, setPick] = useState(''), kind = kindOf(s)
   const e = everyday(s, k.m, n), spent = e.upTo[n - 1], pace = Math.round(e.budget * n / monthDays(k.m)), ahead = spent - pace, left = k.perDay - k.spentToday
-  const up = upcoming(s, today), pay = up.pay.find(x => x.next), soon = dues(s, day, shift(day, 31)).filter(d => !d.paid).slice(0, 6), recent = newest(s.tx.filter(t => t.date <= today)).slice(0, 6)
+  const up = upcoming(s, today), pay = up.pay.find(x => x.next), soon = dues(s, day, shift(day, 31)).filter(d => !d.paid).slice(0, wide ? 3 : 6), recent = newest(s.tx.filter(t => t.date <= today)).slice(0, wide ? 3 : 6)
   // A budget started after payday has no pay in its first month, and a refund alone shouldn't start the figure.
   const paid = up.pay.some(({ rec }) => { const late = paysNext(s, rec) ? 1 : 0; return s.tx.some(t => t.rec === rec.id && monthOf(t.date) + (t.next ? 1 : 0) === k.m) || dues(s, iso(monthStart(k.m - late)), lastOf(k.m - late)).some(d => !d.paid && d.rec === rec) })
   const running = today >= s.start && k.income > 0 && (paid || !pay || k.m > monthOf(s.start))
@@ -67,16 +68,18 @@ export function Today() {
   return <Shell tab="today" title={fmtDate(today, { weekday: 'long', ...LONG })} actions={<NewEntry />} aside={<DayPanel day={pick || day} />} label={fmtDate(pick || day, { weekday: 'long', ...LONG })} sheet={!!pick} onClose={() => setPick('')}>
     {running ? <Figures list={[first, [`Left until ${fmtDate(lastOf(k.m), LONG)}`, r(k.left)], [`Spent in ${name}`, r(k.spent)], ['Bills still due', r(k.bills)]]} />
       : <section className="border-b border-line px-5 pt-2 pb-5 lg:px-6"><p className="text-2xl font-semibold tracking-tight">{start ? `Your daily figure starts on ${fmtDate(start, LONG)}` : 'Ready when you are'}</p><p className="mt-1 max-w-xl text-quiet">{start ? 'That’s the month your next pay is for. You can add entries and set your budget now.' : 'Add your pay to see what’s safe to spend each day.'}</p></section>}
-    <div className="px-5 pt-4 pb-8 lg:px-6">
+    <div className="@container flex flex-1 flex-col px-5 pt-4 pb-8 lg:px-6 lg:pb-5">
       {running && say && <p className="mb-4">{say}</p>}
-      {steps.length > 0 && <ol className="mb-7 border-t border-line">{steps.map(([t, x, b, on]) => <li key={t} className="flex items-center gap-4 border-b border-line py-3"><div className="flex-1"><h2 className="font-semibold">{t}</h2><p className="text-quiet">{x}</p></div><button type="button" className="btn shrink-0" onClick={on}>{b}</button></li>)}</ol>}
+      {steps.length > 0 && (wide ? <div role="group" aria-label="Set up" className="mb-5 flex flex-wrap gap-2">{steps.map(([t, , , on]) => <button key={t} type="button" className="btn" onClick={on}>{t}</button>)}</div>
+        : <ol className="mb-7 border-t border-line">{steps.map(([t, x, b, on]) => <li key={t} className="flex items-center gap-4 border-b border-line py-3"><div className="flex-1"><h2 className="font-semibold">{t}</h2><p className="text-quiet">{x}</p></div><button type="button" className="btn shrink-0" onClick={on}>{b}</button></li>)}</ol>)}
       <H2 side={wide ? 'Line is your balance, bars are everyday spending' : 'Balance and daily spending'}>{name} {Math.floor(k.m / 12)}</H2>
       <Timeline day={pick || day} onPick={setPick} />
-      <div className="mt-6 grid gap-x-12 gap-y-7 lg:grid-cols-2">
+      <div className="mt-6 grid gap-x-10 gap-y-7 lg:mt-5 lg:grid-cols-2 lg:gap-y-5 @min-[40rem]:grid-cols-3">
         <section><H2 side={k.daysLeft === 1 ? 'Last day' : `${k.daysLeft} days left`}>Everyday spending</H2>
           <p className="mt-1 mb-3.5 text-[1.625rem] leading-tight font-semibold tracking-tight">{r(spent)} {e.budget > 0 && <span className="text-[0.9375rem] font-normal tracking-normal text-quiet">of {r(e.budget)}</span>}</p>
           {e.budget > 0 ? <><Bar value={spent} max={e.budget} mark={pace} thick /><p className="mt-3">{Math.abs(ahead) < 100 ? `Right on pace for ${name}.` : `${r(Math.abs(ahead))} ${ahead < 0 ? 'under' : 'over'} your expected pace, marked by the line.`}</p></> : <a href="#budget" className="link">Set a budget to see your pace</a>}
-          {recent.length > 0 && <div className="mt-6"><H2>Latest</H2><ul>{recent.map(t => <Item key={t.id} note={t.note || s.cats.find(c => c.id === t.cat)!.name} cat={t.cat} detail={fmtNear(t.date, today)} amount={t.amount} income={kind(t.cat) === 'income'} onClick={() => show(t)} />)}</ul></div>}</section>
+          </section>
+        {recent.length > 0 && <section><H2>Latest</H2><ul>{recent.map(t => <Item key={t.id} note={t.note || s.cats.find(c => c.id === t.cat)!.name} cat={t.cat} detail={fmtNear(t.date, today)} amount={t.amount} income={kind(t.cat) === 'income'} onClick={() => show(t)} />)}</ul></section>}
         <section><H2 side={k.bills ? `${r(k.bills)} left in ${name}` : undefined}>Coming up</H2>
           {soon.length ? <ul>{soon.map((d, i) => <Item key={i} note={d.name} cat={d.rec.cat} detail={fmtNear(d.date, today)} amount={d.amount} income={d.income} onClick={() => { location.hash = 'bills' }} />)}</ul> : <p className="py-2 text-quiet">Nothing due in the next month.</p>}</section>
       </div></div>
