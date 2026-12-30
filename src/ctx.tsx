@@ -1,16 +1,19 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './ui.tsx'
-import { digitsOf, MONTHS, parseAmount, type Goal, type Rec, type State, type project } from './engine.ts'
+import { digitsOf, monthName, monthOf, MONTHS, parseAmount, yearOf, type Goal, type Projection, type Rec, type State } from './engine.ts'
 
 export type Dialog =
   | { k: 'tx'; id?: string; date?: string } | { k: 'day'; date: string } | { k: 'cat'; id?: string }
   | { k: 'rec'; rec?: Rec } | { k: 'goal'; goal?: Goal } | { k: 'save'; goal: Goal } | { k: 'import' } | { k: 'settings' } | { k: 'more' } | { k: 'account'; failed?: boolean; done?: string }
 export type Route = 'today' | 'year' | 'budget' | 'transactions' | 'recurring' | 'goals' | 'review'
 export type Ctx = {
-  s: State; today: string; sample: boolean; p: ReturnType<typeof project>
+  s: State; today: string; sample: boolean
+  /** The year being looked at, and the year today falls in. */
+  p: Projection; current: Projection
   up: (f: (s: State) => State, msg?: string, undo?: boolean) => void
   open: (d: Dialog | null) => void
   go: (r: Route) => void
+  /** Counted from year 0, as in the engine, so it carries its year. */
   month: number; setMonth: (m: number) => void
   replace: (s: State) => void
   /** Clears the ledger; resolves with a message if it couldn't. */
@@ -28,6 +31,9 @@ export function useMoney() {
 }
 export const fmtDate = (d: string, o: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' }) =>
   new Date(d).toLocaleDateString(undefined, { ...o, timeZone: 'UTC' })
+/** Adds the year when it isn't this one. */
+export const fmtNear = (d: string, today: string, o: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' }) =>
+  fmtDate(d, yearOf(d) === yearOf(today) ? o : { ...o, year: 'numeric' })
 
 export function Modal({ title, children, wide }: { title: string; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null), { open } = useApp()
@@ -41,13 +47,26 @@ export function Modal({ title, children, wide }: { title: string; children: Reac
     </div>
   </dialog>
 }
+/** The first and last years worth opening: from the earliest record to five years ahead. */
+function useYears() {
+  const { s, today } = useApp(), first = s.tx.reduce((a, t) => t.date < a ? t.date : a, s.start < today ? s.start : today)
+  return [yearOf(first), Math.max(yearOf(today), yearOf(s.start)) + 5]
+}
+function Step({ label, on, off, icon }: { label: string; on: () => void; off: boolean; icon: 'left' | 'right' }) {
+  return <button className="icon" aria-label={label} disabled={off} onClick={on}><Icon n={icon} /></button>
+}
 export function MonthPick() {
-  const { month, setMonth } = useApp()
+  const { month, setMonth } = useApp(), [a, b] = useYears(), y = Math.floor(month / 12)
   return <div className="monthpick">
-    <button className="icon" aria-label="Previous month" disabled={month === 0} onClick={() => setMonth(month - 1)}><Icon n="left" /></button>
-    <select id="month" aria-label="Month" value={month} onChange={e => setMonth(+e.target.value)}>{MONTHS.map((n, i) => <option key={n} value={i}>{n}</option>)}</select>
-    <button className="icon" aria-label="Next month" disabled={month === 11} onClick={() => setMonth(month + 1)}><Icon n="right" /></button>
+    <Step label="Previous month" icon="left" off={month <= a * 12} on={() => setMonth(month - 1)} />
+    <select id="month" aria-label="Month" value={month} onChange={e => setMonth(+e.target.value)}>{MONTHS.map((_, i) => <option key={i} value={y * 12 + i}>{monthName(i)} {y}</option>)}</select>
+    <Step label="Next month" icon="right" off={month >= b * 12 + 11} on={() => setMonth(month + 1)} />
   </div>
+}
+export function YearPick() {
+  const { month, setMonth, today } = useApp(), [a, b] = useYears(), y = Math.floor(month / 12)
+  const to = (n: number) => setMonth(n === yearOf(today) ? monthOf(today) : n * 12 + (n < yearOf(today) ? 11 : 0))
+  return <div className="monthpick"><Step label="Previous year" icon="left" off={y <= a} on={() => to(y - 1)} /><b aria-live="polite">{y}</b><Step label="Next year" icon="right" off={y >= b} on={() => to(y + 1)} /></div>
 }
 /** Money text box. Reports on blur, or on every valid keystroke with `live` (forms: iOS may not blur when Save is tapped). */
 export function MoneyInput({ value, onCommit, label, id, live }: { live?: boolean; value: number; onCommit: (n: number) => void; label: string; id: string }) {

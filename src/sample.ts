@@ -1,4 +1,4 @@
-import { autopost, DIM, emptyState, iso, MSTART, uid, type State } from './engine.ts'
+import { autopost, emptyState, shift, uid, type State } from './engine.ts'
 
 export const SAMPLE_TODAY = '2027-06-17'
 
@@ -26,9 +26,9 @@ export function sampleState(currency: string): State {
     ['Pharmacy', 'health', .04, 420, 1500], ['Household bits', 'other', .06, 500, 2400], ['Birthday gift', 'gifts', .025, 1500, 3800],
   ]
   for (let i = 0; i <= 167; i++) for (const [note, c, p, lo, hi] of day)
-    if (rnd() < p) s.tx.push({ id: uid(), date: iso(i), amount: Math.round(lo + rnd() * (hi - lo)), cat: c, note })
+    if (rnd() < p) s.tx.push({ id: uid(), date: shift('2027-01-01', i), amount: Math.round(lo + rnd() * (hi - lo)), cat: c, note })
   s.tx.push({ id: uid(), date: '2027-03-19', amount: 16850, cat: 'travel', note: 'Weekend away' }, { id: uid(), date: '2027-04-09', amount: 24000, cat: 'otherinc', note: 'Freelance job' })
-  const saves = (n: number, a: number) => Array.from({ length: n }, (_, m) => ({ id: uid(), date: iso(MSTART[m] + Math.min(27, DIM[m]) - 1), amount: a }))
+  const saves = (n: number, a: number) => Array.from({ length: n }, (_, m) => ({ id: uid(), date: `2027-0${m + 1}-27`, amount: a }))
   s.goals = [
     { id: uid(), name: 'Emergency fund', target: 300000, initial: 90000, start: '2027-01-01', due: '2027-12-31', saves: saves(5, 17500) },
     { id: uid(), name: 'New laptop', target: 120000, initial: 0, start: '2027-01-01', due: '2027-10-31', saves: saves(4, 9000) },

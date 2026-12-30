@@ -3,7 +3,7 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
-import { autopost, emptyState, validate, type State, type Tx } from './engine.ts'
+import { autopost, emptyState, limitFor, setLimit, validate, type State, type Tx } from './engine.ts'
 import { adopt, changes, erase, eraseAll, forget, fromRecords, link, peek, rebase, signedOut, sync, toRecords, type Api, type Change, type Local, type Row, type Store } from './sync.ts'
 
 const eq: typeof assert.deepEqual = assert.deepEqual
@@ -102,6 +102,14 @@ test('category deleted on one device while used on another falls back to Everyth
   a.edit(s => ({ ...s, cats: s.cats.filter(c => c.id !== 'eating') })); b.edit(add(tx('t')))
   await a.sync(); await b.sync(); await a.sync(); await b.sync()
   eq([a.s.tx[0].cat, b.s.tx[0].cat], ['other', 'other']); await a.sync(); eq([changes(a.l), changes(b.l)], [[], []])
+})
+test('limits dated in other years pass the database checks and reach the other device', async () => {
+  const [a, b] = await pair(), feb28 = 2028 * 12 + 1
+  a.edit(s => ({ ...s, cats: s.cats.map(c => c.id === 'eating' ? setLimit(setLimit(c, feb28, 20000, true), feb28 + 3, 100, false) : c) })); a.edit(add(tx('n', { date: '2028-02-29' })))
+  await a.sync(); await b.sync(); eq(b.s, a.s)
+  const c = b.s.cats.find(c => c.id === 'eating')!; eq([-1, 0, 3, 4].map(n => limitFor(c, feb28 + n)), [0, 20000, 100, 20000])
+  b.edit(s => ({ ...s, cats: s.cats.map(c => c.id === 'eating' ? setLimit(c, feb28, 0, true) : c) })); await b.sync(); await a.sync(); eq(a.s, b.s)
+  eq([changes(a.l), changes(b.l)], [[], []])
 })
 test('categories added on both devices settle on one order', async () => {
   const [a, b] = await pair(); const c = (id: string) => (s: State): State => ({ ...s, cats: s.cats.toSpliced(3, 0, { id, name: id, kind: 'expense', rollover: false, limits: Array(12).fill(0) }) })

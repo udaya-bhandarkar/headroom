@@ -1,13 +1,15 @@
 // Pure money logic. All amounts are integers in minor units (pence, cents).
-export const YEAR = 2027
-const DAY = 864e5, D0 = Date.UTC(YEAR, 0, 1)
-export const FIRST = '2027-01-01', LAST = '2027-12-31'
+// Dates are ISO strings, days are counted from 1970, and months are counted from year 0 (2027-01 is 2027 * 12),
+// so nothing here is tied to a particular year.
+const DAY = 864e5
+/** Dates outside this range are typing or import mistakes. */
+export const MIN = '2000-01-01', MAX = '2099-12-31'
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-export const DIM = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-export const MSTART = DIM.map((_, m) => DIM.slice(0, m).reduce((a, b) => a + b, 0))
 
 export type Kind = 'expense' | 'income'
-export type Cat = { id: string; name: string; kind: Kind; rollover: boolean; limits: number[] }
+/** `limits` is January to December, repeated every year. `from` replaces it from a month ("2027-06") onwards,
+ *  and `once` changes a single month. Read them with limitFor and write them with setLimit. */
+export type Cat = { id: string; name: string; kind: Kind; rollover: boolean; limits: number[]; from?: Record<string, number>; once?: Record<string, number> }
 export type Tx = { id: string; date: string; amount: number; cat: string; note: string; rec?: string; group?: string }
 export type Freq = 'weekly' | 'fortnightly' | 'fourweekly' | 'monthly' | 'quarterly' | 'yearly'
 /** `through`: occurrences up to this date have already been turned into transactions. */
@@ -16,14 +18,21 @@ export type Goal = { id: string; name: string; target: number; initial: number; 
 export type State = { v: 1; currency: string; opening: number; start: string; cats: Cat[]; tx: Tx[]; recs: Rec[]; goals: Goal[] }
 
 export const uid = () => crypto.randomUUID()
-export const iso = (i: number) => new Date(D0 + i * DAY).toISOString().slice(0, 10)
-export const idx = (d: string) => Math.round((Date.parse(d) - D0) / DAY)
-export const inYear = (d: string) => d >= FIRST && d <= LAST
-export const monthOf = (d: string) => +d.slice(5, 7) - 1
-export const clampDate = (d: string) => d < FIRST ? FIRST : d > LAST ? LAST : d
+export const iso = (i: number) => new Date(i * DAY).toISOString().slice(0, 10)
+export const idx = (d: string) => Math.round(Date.parse(d) / DAY)
+export const shift = (d: string, n: number) => iso(idx(d) + n)
+export const inRange = (d: string) => d >= MIN && d <= MAX
+export const yearOf = (d: string) => +d.slice(0, 4)
+export const monthOf = (d: string) => yearOf(d) * 12 + +d.slice(5, 7) - 1
+export const monthName = (m: number) => MONTHS[m % 12]
+const monthKey = (m: number) => `${Math.floor(m / 12)}-${String(m % 12 + 1).padStart(2, '0')}`
+/** Day number of the first of the month. */
+export const monthStart = (m: number) => Date.UTC(Math.floor(m / 12), m % 12, 1) / DAY
+export const monthDays = (m: number) => monthStart(m + 1) - monthStart(m)
 export const localToday = (n = new Date()) =>
   `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`
-const absMonth = (d: string) => (+d.slice(0, 4) - YEAR) * 12 + monthOf(d)
+/** Today, or the ledger's first day if that is still to come. */
+export const activeDay = (s: State, today: string) => today < s.start ? s.start : today
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
 export const validDate = (d: unknown): d is string =>
   typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d
@@ -40,31 +49,46 @@ export const defaultCats = (): Cat[] => [
 ]
 export const FIXED_CATS = ['other', 'otherinc']
 export const emptyState = (currency: string, today: string): State =>
-  ({ v: 1, currency, opening: 0, start: clampDate(today), cats: defaultCats(), tx: [], recs: [], goals: [] })
+  ({ v: 1, currency, opening: 0, start: today, cats: defaultCats(), tx: [], recs: [], goals: [] })
+
+// ---------- limits ----------
+const underlying = (c: Cat, m: number) => {
+  const k = monthKey(m), last = Object.keys(c.from ?? {}).filter(x => x <= k).sort().at(-1)
+  return last ? c.from![last] : c.limits[m % 12]
+}
+export const limitFor = (c: Cat, m: number) => c.once?.[monthKey(m)] ?? underlying(c, m)
+/** Changes one month, or that month and every one after it. Earlier months keep the limit they had. */
+export function setLimit(c: Cat, m: number, n: number, onwards: boolean): Cat {
+  const { from = {}, once = {}, ...rest } = c, k = monthKey(m)
+  const before = (r: Record<string, number>) => Object.fromEntries(Object.entries(r).filter(([x]) => x < k))
+  const kept = (r: Record<string, number>, name: string) => Object.keys(r).length ? { [name]: r } : {}
+  if (!onwards) {
+    const { [k]: _, ...others } = once
+    return { ...rest, ...kept(from, 'from'), ...kept(n === underlying(c, m) ? others : { ...others, [k]: n }, 'once') }
+  }
+  const early = before(from), same = Object.keys(early).length ? underlying({ ...rest, from: early }, m) === n : rest.limits.every(x => x === n)
+  return { ...rest, ...kept(same ? early : { ...early, [k]: n }, 'from'), ...kept(before(once), 'once') }
+}
 
 // ---------- recurring ----------
 const DAYSTEP: Partial<Record<Freq, number>> = { weekly: 7, fortnightly: 14, fourweekly: 28 }
 const MONTHSTEP: Partial<Record<Freq, number>> = { monthly: 1, quarterly: 3, yearly: 12 }
 
-/** Every 2027 date a recurring item falls on. The 31st becomes the last day of shorter months. */
-export function occurrences(r: Rec): string[] {
-  const out: string[] = [], step = DAYSTEP[r.freq]
-  if (step) {
-    let i = idx(r.start)
-    if (i < 0) i += Math.ceil(-i / step) * step
-    for (; i < 365; i += step) out.push(iso(i))
-  } else {
-    const every = MONTHSTEP[r.freq]!, first = absMonth(r.start), day = +r.start.slice(8)
-    for (let m = 0; m < 12; m++)
-      if (m >= first && (m - first) % every === 0) out.push(iso(MSTART[m] + Math.min(day, DIM[m]) - 1))
+/** Every date a recurring item falls on, up to and including `until`. The 31st becomes the last day of shorter months. */
+export function occurrences(r: Rec, until: string): string[] {
+  const out: string[] = [], step = DAYSTEP[r.freq], last = r.end && r.end < until ? r.end : until
+  if (step) for (let i = idx(r.start); i <= idx(last); i += step) out.push(iso(i))
+  else for (let m = monthOf(r.start); m <= monthOf(last); m += MONTHSTEP[r.freq]!) {
+    const d = iso(monthStart(m) + Math.min(+r.start.slice(8), monthDays(m)) - 1)
+    if (d <= last) out.push(d)
   }
-  return out.filter(d => !r.end || d <= r.end)
+  return out
 }
 
-/** Occurrences not yet turned into transactions. */
-export function pending(s: State, r: Rec): string[] {
+/** Occurrences up to `until` that are not yet transactions. */
+export function pending(s: State, r: Rec, until: string): string[] {
   const done = new Set(MONTHSTEP[r.freq] ? s.tx.filter(t => t.rec === r.id).map(t => monthOf(t.date)) : [])
-  return occurrences(r).filter(d => d > r.through && d >= s.start && !done.has(monthOf(d)))
+  return occurrences(r, until).filter(d => d > r.through && d >= s.start && !done.has(monthOf(d)))
 }
 
 /** The same on every device, so two devices recording one payment produce one entry. */
@@ -72,32 +96,33 @@ const occurrenceId = (r: Rec, date: string) => `${r.id}:${MONTHSTEP[r.freq] ? da
 
 /** Turn occurrences that have arrived into real transactions. Returns the same object when nothing changed. */
 export function autopost(s: State, today: string): State {
-  if (today < FIRST) return s
-  const upto = clampDate(today), tx: Tx[] = []
+  const tx: Tx[] = []
   let changed = false
   const recs = s.recs.map(r => {
-    if (r.through >= upto) return r
+    if (r.through >= today) return r
     changed = true
-    for (const date of pending(s, r)) if (date <= upto && !s.tx.some(t => t.id === occurrenceId(r, date))) tx.push({ id: occurrenceId(r, date), date, amount: r.amount, cat: r.cat, note: r.name, rec: r.id })
-    return { ...r, through: upto }
+    for (const date of pending(s, r, today)) if (!s.tx.some(t => t.id === occurrenceId(r, date))) tx.push({ id: occurrenceId(r, date), date, amount: r.amount, cat: r.cat, note: r.name, rec: r.id })
+    return { ...r, through: today }
   })
   return changed ? { ...s, recs, tx: [...s.tx, ...tx] } : s
 }
-export const yearlyCost = (r: Rec) => r.amount * occurrences({ ...r, start: r.start, end: r.end }).length
+/** What it costs over the twelve months from today. */
+export const yearlyCost = (r: Rec, today: string) => r.amount * occurrences(r, shift(today, 364)).filter(d => d >= today).length
 
 // ---------- totals ----------
 export const kindOf = (s: State) => {
   const m = new Map(s.cats.map(c => [c.id, c.kind]))
   return (id: string): Kind => m.get(id) ?? 'expense'
 }
-export function totals(s: State): Record<string, number[]> {
-  const t: Record<string, number[]> = Object.fromEntries(s.cats.map(c => [c.id, Array(12).fill(0)]))
-  for (const x of s.tx) if (t[x.cat]) t[x.cat][monthOf(x.date)] += x.amount
-  return t
+/** Looks up what was recorded in a category in a month. */
+export function totals(s: State) {
+  const t = new Map<string, number>()
+  for (const x of s.tx) { const k = `${x.cat} ${monthOf(x.date)}`; t.set(k, (t.get(k) ?? 0) + x.amount) }
+  return (cat: string, m: number) => t.get(`${cat} ${m}`) ?? 0
 }
 export function carry(s: State, c: Cat, m: number, t = totals(s)): number {
   let n = 0
-  if (c.rollover) for (let i = monthOf(s.start); i < m; i++) n += c.limits[i] - t[c.id][i]
+  if (c.rollover) for (let i = monthOf(s.start); i < m; i++) n += limitFor(c, i) - t(c.id, i)
   return n
 }
 
@@ -105,13 +130,13 @@ export function carry(s: State, c: Cat, m: number, t = totals(s)): number {
 export const savedIn = (g: Goal, m: number) => sum(g.saves.filter(x => monthOf(x.date) === m).map(x => x.amount))
 export const goalSaved = (g: Goal) => g.initial + sum(g.saves.map(x => x.amount))
 export function goalPlan(g: Goal, today: string) {
-  const day = clampDate(today), m = monthOf(day), dueM = absMonth(g.due), saved = goalSaved(g), left = Math.max(0, g.target - saved)
+  const day = today < g.start ? g.start : today, m = monthOf(day), dueM = monthOf(g.due), saved = goalSaved(g), left = Math.max(0, g.target - saved)
   const thisMonth = savedIn(g, m), before = saved - thisMonth
   const missed = left > 0 && g.due < day
   const monthly = missed || dueM < m ? 0 : Math.ceil(Math.max(0, g.target - before) / (dueM - m + 1))
   const now = Math.min(left, Math.max(0, monthly - thisMonth))
   const later = dueM > m ? Math.ceil((left - now) / (dueM - m)) : 0
-  const startM = absMonth(g.start), span = dueM - startM + 1
+  const startM = monthOf(g.start), span = dueM - startM + 1
   const expected = g.initial + (g.target - g.initial) * Math.min(1, Math.max(0, m - startM) / span)
   const status = left === 0 ? 'done' as const : missed ? 'missed' as const : saved + 1 < expected ? 'behind' as const : 'on track' as const
   return { saved, left, monthly, now, later, dueM, status, expected, shortBy: Math.max(0, Math.round(expected - saved)) }
@@ -119,66 +144,74 @@ export function goalPlan(g: Goal, today: string) {
 
 // ---------- safe to spend ----------
 export function safeToSpend(s: State, today: string) {
-  const day = clampDate(today), m = monthOf(day), kind = kindOf(s), t = totals(s)
+  const day = activeDay(s, today), m = monthOf(day), kind = kindOf(s), t = totals(s), end = iso(monthStart(m + 1) - 1)
   let income = 0, spent = 0, bills = 0, saving = 0
-  for (const c of s.cats) c.kind === 'income' ? income += t[c.id][m] : spent += t[c.id][m]
+  for (const c of s.cats) c.kind === 'income' ? income += t(c.id, m) : spent += t(c.id, m)
   for (const r of s.recs) {
-    const due = pending(s, r).filter(d => monthOf(d) === m).length * r.amount
+    const due = pending(s, r, end).filter(d => monthOf(d) === m).length * r.amount
     kind(r.cat) === 'income' ? income += due : bills += due
   }
-  for (const g of s.goals) saving += savedIn(g, m) + goalPlan(g, today).now
+  for (const g of s.goals) saving += savedIn(g, m) + goalPlan(g, day).now
   const left = income - spent - bills - saving
-  const daysLeft = DIM[m] - +day.slice(8) + 1
+  const daysLeft = monthDays(m) - +day.slice(8) + 1
   const spentToday = sum(s.tx.filter(x => x.date === day && !x.rec && kind(x.cat) === 'expense').map(x => x.amount))
   const perDay = Math.floor((left + spentToday) / daysLeft)
   return { m, income, spent, bills, saving, left, daysLeft, spentToday, perDay, today: Math.max(0, perDay - spentToday) }
 }
 
 // ---------- year projection ----------
-export function project(s: State, today: string) {
-  const zero = () => Array<number>(365).fill(0)
+/** One calendar year, day by day. It is worked out from the ledger's first year on, so each year starts where the last ended.
+ *  Arrays are indexed by day of the year, `first` is the day number of 1 January, and `now` is -1 before the year begins. */
+export function project(s: State, today: string, year = yearOf(activeDay(s, today))) {
+  const lo = monthStart(Math.min(yearOf(s.start), year) * 12), first = monthStart(year * 12), stop = monthStart(year * 12 + 12), size = stop - lo, last = iso(stop - 1)
+  const zero = () => Array<number>(size).fill(0)
   const spend = zero(), income = zero(), planned = zero(), planIn = zero(), flex = zero(), save = zero()
-  const kind = kindOf(s), t = totals(s), startI = idx(s.start)
-  const now = today < FIRST ? -1 : idx(clampDate(today)), curM = monthOf(clampDate(today))
-  for (const x of s.tx) (kind(x.cat) === 'income' ? income : spend)[idx(x.date)] += x.amount
-  const due: { date: string; rec: Rec }[] = []
-  const recM: Record<string, number[]> = {}
-  for (const r of s.recs) for (const d of pending(s, r)) {
-    due.push({ date: d, rec: r });
-    (kind(r.cat) === 'income' ? planIn : planned)[idx(d)] += r.amount;
-    (recM[r.cat] ??= Array(12).fill(0))[monthOf(d)] += r.amount
+  const add = (a: number[], d: string, n: number) => { const i = idx(d) - lo; if (i >= 0 && i < size) a[i] += n }
+  const kind = kindOf(s), t = totals(s), startI = idx(s.start), day = activeDay(s, today), curM = monthOf(day)
+  for (const x of s.tx) add(kind(x.cat) === 'income' ? income : spend, x.date, x.amount)
+  const due: { date: string; rec: Rec }[] = [], recM = new Map<string, number>()
+  for (const r of s.recs) for (const d of pending(s, r, last)) {
+    if (yearOf(d) === year) due.push({ date: d, rec: r })
+    add(kind(r.cat) === 'income' ? planIn : planned, d, r.amount)
+    const k = `${r.cat} ${monthOf(d)}`; recM.set(k, (recM.get(k) ?? 0) + r.amount)
   }
   due.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
-  if (today <= LAST) for (let m = curM; m < 12; m++) {
-    const from = Math.max(now + 1, MSTART[m], startI), end = MSTART[m] + DIM[m] - 1
+  const plans = s.goals.map(g => goalPlan(g, day))
+  let toSave = 0
+  for (let m = curM; m < year * 12 + 12; m++) {
+    const from = Math.max(idx(today) + 1, monthStart(m), startI), end = monthStart(m + 1) - 1
     if (from <= end) for (const c of s.cats) if (c.kind === 'expense') {
-      const avail = c.limits[m] + (m === curM ? carry(s, c, m, t) : 0)
-      const rest = Math.max(0, avail - t[c.id][m] - (recM[c.id]?.[m] ?? 0)) / (end - from + 1)
-      if (rest) for (let i = from; i <= end; i++) flex[i] += rest
+      const avail = limitFor(c, m) + (m === curM ? carry(s, c, m, t) : 0)
+      const rest = Math.max(0, avail - t(c.id, m) - (recM.get(`${c.id} ${m}`) ?? 0)) / (end - from + 1)
+      if (rest) for (let i = from; i <= end; i++) flex[i - lo] += rest
     }
-    for (const g of s.goals) {
-      const p = goalPlan(g, today)
-      save[end] += m === curM ? p.now : m <= p.dueM && p.status !== 'missed' ? Math.min(p.later, Math.max(0, p.left - p.now - p.later * (m - curM - 1))) : 0
+    for (const p of plans) {
+      const n = m === curM ? p.now : m <= p.dueM && p.status !== 'missed' ? Math.min(p.later, Math.max(0, p.left - p.now - p.later * (m - curM - 1))) : 0
+      save[end - lo] += n; toSave += n
     }
   }
-  for (const g of s.goals) for (const x of g.saves) save[idx(x.date)] += x.amount
+  for (const g of s.goals) for (const x of g.saves) add(save, x.date, x.amount)
   const balance = zero()
   let b = s.opening
-  for (let i = 0; i < 365; i++) {
-    if (i >= startI) b += income[i] + planIn[i] - spend[i] - planned[i] - flex[i] - save[i]
+  for (let i = 0; i < size; i++) {
+    if (i >= startI - lo) b += income[i] + planIn[i] - spend[i] - planned[i] - flex[i] - save[i]
     balance[i] = b
   }
   // Month plan: the limit, or the known bills if they exceed it.
-  const months = DIM.map((_, m) => {
+  const months = MONTHS.map((_, k) => {
+    const m = year * 12 + k, at = monthStart(m) - first, days = monthDays(m)
     let plan = 0, actual = 0, inc = 0
     for (const c of s.cats) {
-      if (c.kind === 'expense') { plan += c.limits[m]; actual += t[c.id][m] } else inc += t[c.id][m]
+      if (c.kind === 'expense') { plan += limitFor(c, m); actual += t(c.id, m) } else inc += t(c.id, m)
     }
-    const range = (a: number[]) => sum(a.slice(MSTART[m], MSTART[m] + DIM[m]))
-    return { plan, actual, forecast: Math.round(actual + range(planned) + range(flex)), income: inc + range(planIn) }
+    const range = (a: number[]) => sum(a.slice(monthStart(m) - lo, monthStart(m) - lo + days))
+    return { at, days, plan, actual, forecast: Math.round(actual + range(planned) + range(flex)), income: inc + range(planIn) }
   })
-  return { now, spend, income, planned, planIn, flex, balance, due, months, yearEnd: Math.round(balance[364]), inGoals: sum(s.goals.map(goalSaved)) + sum(save) - sum(s.goals.flatMap(g => g.saves.map(x => x.amount))) }
+  const cut = (a: number[]) => a.slice(first - lo), days = stop - first
+  return { year, first, days, now: Math.min(days - 1, Math.max(-1, idx(today) - first)), spend: cut(spend), planned: cut(planned), balance: cut(balance), due, months,
+    yearEnd: Math.round(balance[size - 1]), inGoals: toSave + sum(s.goals.map(g => g.initial + sum(g.saves.filter(x => x.date <= last).map(x => x.amount)))) }
 }
+export type Projection = ReturnType<typeof project>
 
 // ---------- parsing ----------
 /** "1,234.50", "1.234,50", "£12", "(12.00)" → signed minor units, or null. */
@@ -200,7 +233,7 @@ const mk = (y: number, m: number, d: number) => {
   const v = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
   return validDate(v) ? v : null
 }
-export const shift = (d: string, n: number) => iso(idx(d) + n)
+const fullYear = (y: string) => y.length === 2 ? 2000 + +y : +y
 const WEEK = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 
 const WORDS: Record<string, string> = {
@@ -228,7 +261,10 @@ export function guessCat(s: State, note: string, kind?: Kind): string {
 export type Quick = { amount: number | null; date: string; cat: string; note: string; dateError: boolean }
 export function parseQuick(text: string, s: State, today: string): Quick {
   let rest = ` ${text} `, date: string | null = null, bad = false
-  const base = clampDate(today), usd = s.currency === 'USD'
+  const base = activeDay(s, today), usd = s.currency === 'USD'
+  // No year given: the one that puts the date nearest to today, so "28 dec" in January is last month.
+  const near = (m: number, d: number) => [-1, 0, 1].map(n => mk(yearOf(base) + n, m, d)).filter(x => x !== null)
+    .find(x => Math.abs(idx(x) - idx(base)) <= 183) ?? null
   const take = (re: RegExp, f: (m: RegExpMatchArray) => string | null) => {
     if (date || bad) return
     const m = rest.match(re)
@@ -237,12 +273,12 @@ export function parseQuick(text: string, s: State, today: string): Quick {
     if (d) date = d; else bad = true
     rest = rest.replace(m[0], ' ')
   }
-  const dm = () => take(new RegExp(`(?<![\\d.,£$€₹])\\b([0-3]?\\d)(?:st|nd|rd|th)?\\s+(${MON})\\b`, 'i'), m => mk(YEAR, monNum(m[2]), +m[1]))
-  const md = () => take(new RegExp(`\\b(${MON})\\s+([0-3]?\\d)(?:st|nd|rd|th)?\\b(?![.,]\\d)`, 'i'), m => mk(YEAR, monNum(m[1]), +m[2]))
+  const dm = () => take(new RegExp(`(?<![\\d.,£$€₹])\\b([0-3]?\\d)(?:st|nd|rd|th)?\\s+(${MON})\\b`, 'i'), m => near(monNum(m[2]), +m[1]))
+  const md = () => take(new RegExp(`\\b(${MON})\\s+([0-3]?\\d)(?:st|nd|rd|th)?\\b(?![.,]\\d)`, 'i'), m => near(monNum(m[1]), +m[2]))
   take(/\b(\d{4})-(\d\d)-(\d\d)\b/, m => mk(+m[1], +m[2], +m[3]))
   take(/(?<!\d)(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d\d))?(?!\d)/, m => {
-    const y = m[3] ? +m[3] % 100 + 2000 : YEAR
-    return usd ? mk(y, +m[1], +m[2]) : mk(y, +m[2], +m[1])
+    const [mo, d] = usd ? [+m[1], +m[2]] : [+m[2], +m[1]]
+    return m[3] ? mk(fullYear(m[3]), mo, d) : near(mo, d)
   })
   if (usd) { md(); dm() } else { dm(); md() }
   take(/\b(\d{1,3}) days? ago\b/i, m => shift(base, -m[1]))
@@ -265,7 +301,7 @@ export function parseQuick(text: string, s: State, today: string): Quick {
     if (hit) { cat = hit.id; rest = rest.replace(tag[0], ' ') }
   }
   const note = rest.replace(/\s+/g, ' ').trim()
-  return { amount: amount || null, date: date ?? base, cat: cat || guessCat(s, note, plus ? 'income' : undefined), note, dateError: bad || !inYear(date ?? base) }
+  return { amount: amount || null, date: date ?? base, cat: cat || guessCat(s, note, plus ? 'income' : undefined), note, dateError: bad || !inRange(date ?? base) }
 }
 
 // ---------- CSV ----------
@@ -291,9 +327,9 @@ export function parseDate(v: string, order: Order): string | null {
   let m = v.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
   if (m) return mk(+m[1], +m[2], +m[3])
   m = v.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4}|\d\d)\b/)
-  if (m) { const y = +m[3] % 100 + 2000; return order === 'dmy' ? mk(y, +m[2], +m[1]) : mk(y, +m[1], +m[2]) }
+  if (m) { const y = fullYear(m[3]); return order === 'dmy' ? mk(y, +m[2], +m[1]) : mk(y, +m[1], +m[2]) }
   m = v.match(new RegExp(`^(\\d{1,2})[- ](${MON})[- ,]+(\\d{4}|\\d\\d)\\b`, 'i'))
-  if (m) return mk(+m[3] % 100 + 2000, monNum(m[2]), +m[1])
+  if (m) return mk(fullYear(m[3]), monNum(m[2]), +m[1])
   m = v.match(new RegExp(`^(${MON}) (\\d{1,2}),? (\\d{4})\\b`, 'i'))
   return m ? mk(+m[3], monNum(m[1]), +m[2]) : null
 }
@@ -332,7 +368,7 @@ export function importRows(rows: string[][], map: Mapping, s: State): { ok: Impo
     const cell = (i: number) => i < 0 ? null : parseAmount(r[i] ?? '', digits)
     let n = map.debit >= 0 || map.credit >= 0 ? Math.abs(cell(map.credit) ?? 0) - Math.abs(cell(map.debit) ?? 0) : cell(map.amount)
     if (!date || !n) { unreadable++; continue }
-    if (!inYear(date)) { outside++; continue }
+    if (!inRange(date)) { outside++; continue }
     if (map.flip) n = -n
     const k: Kind = n > 0 ? 'income' : 'expense', amount = Math.abs(n), note = (r[map.note] ?? '').slice(0, 200)
     const hit = [...have].find(([, h]) => h.amount === amount && h.kind === k && (h.date === date || h.rec && Math.abs(idx(h.date) - idx(date)) <= 4))
@@ -353,14 +389,20 @@ export function toCsv(s: State): string {
 /** Checks a restored file field by field and returns a clean copy; throws a readable error. */
 export function validate(x: any): State {
   const bad = (w: string): never => { throw new Error(`This backup can't be read: ${w}.`) }
-  if (!x || x.v !== 1 || ![x.cats, x.tx, x.recs, x.goals].every(Array.isArray)) bad('it is not a Ledger 2027 backup')
+  if (!x || x.v !== 1 || ![x.cats, x.tx, x.recs, x.goals].every(Array.isArray)) bad('it is not a Ledger backup')
   const str = (v: unknown, w: string) => typeof v === 'string' ? v : bad(w)
   const int = (v: unknown, w: string, min = 0) => Number.isSafeInteger(v) && (v as number) >= min ? v as number : bad(w)
-  const day = (v: unknown, w: string, y = true) => validDate(v) && (!y || inYear(v)) ? v : bad(w)
+  const day = (v: unknown, w: string, y = true) => validDate(v) && (!y || inRange(v)) ? v : bad(w)
   try { digitsOf(x.currency) } catch { bad('unknown currency') }
+  const dated = (v: any, name: 'from' | 'once') => {
+    if (v === undefined) return {}
+    if (!v || typeof v !== 'object' || !Object.keys(v).every(k => /^\d{4}-(0[1-9]|1[0-2])$/.test(k))) bad('budget limits')
+    return { [name]: Object.fromEntries(Object.entries(v).map(([k, n]) => [k, int(n, 'budget limit')])) }
+  }
   const cats: Cat[] = x.cats.map((c: any) => ({
     id: str(c.id, 'category id'), name: str(c.name, 'category name'), kind: c.kind === 'income' ? 'income' : 'expense', rollover: !!c.rollover,
     limits: Array.isArray(c.limits) && c.limits.length === 12 ? c.limits.map((n: unknown) => int(n, 'budget limit')) : bad('budget limits'),
+    ...dated(c.from, 'from'), ...dated(c.once, 'once'),
   }))
   const ids = new Set(cats.map(c => c.id))
   if (!FIXED_CATS.every(i => ids.has(i))) bad('built-in categories are missing')

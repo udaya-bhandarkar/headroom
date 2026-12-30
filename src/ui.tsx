@@ -1,6 +1,6 @@
 // Shared pieces, following the dashboard-design skill's patterns.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { DIM, localToday, validDate } from './engine.ts'
+import { localToday, monthDays, validDate } from './engine.ts'
 import { fmtDate } from './ctx.tsx'
 
 const ICON = {
@@ -58,7 +58,7 @@ export const Card = ({ title, side, children, className = '' }: { title: string;
 export function DateField({ id, value, onChange, min = '2020-01-01', max = '2060-12-31', label, optional }: { id: string; value: string; onChange: (v: string) => void; min?: string; max?: string; label: string; optional?: boolean }) {
   const pop = useRef<HTMLDivElement>(null), btn = useRef<HTMLButtonElement>(null), seed = validDate(value) ? value : localToday() < min ? min : localToday() > max ? max : localToday()
   const [ym, setYm] = useState([+seed.slice(0, 4), +seed.slice(5, 7) - 1]), [y, m] = ym
-  const days = m === 1 && new Date(Date.UTC(y, 2, 0)).getUTCDate() === 29 ? 29 : DIM[m], lead = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7
+  const days = monthDays(y * 12 + m), lead = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7
   const at = (d: number) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
   const step = (n: number) => { const t = y * 12 + m + n; setYm([Math.floor(t / 12), t % 12]) }
   const pick = (v: string) => { onChange(v); pop.current!.hidePopover(); btn.current!.focus() }
