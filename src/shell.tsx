@@ -21,9 +21,11 @@ function Side({ tab }: { tab: Route }) {
     <div className="flex items-center gap-2 px-2.5 pb-3.5"><Mark className="size-5.5 shrink-0 rounded-md" /><b className="text-[1.0625rem] tracking-tight">Headroom</b></div>
     <button type="button" onClick={() => open({ k: 'search' })} className="mb-2.5 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-edge bg-white px-2.5 text-left text-quiet"><Search size={16} aria-hidden /><span className="min-w-0 truncate flex-1">Search or jump to</span><span className="key">⌘K</span></button>
     {MAIN.map(item)}
-    {lines.length > 0 && <><h2 className="mx-2.5 mt-5 mb-1 text-[0.8125rem] font-semibold text-quiet">{monthName(month)} budget</h2>{lines.map(({ c, avail, spent }) =>
-      <a key={c.id} href="#budget" className="block rounded-lg px-2.5 py-1.5 text-[0.8125rem] hover:bg-[#e6e9f0]"><span className="mb-1 flex justify-between gap-2"><span className="truncate">{c.name}</span><span className={`shrink-0 ${spent > avail ? 'text-warn' : 'text-quiet'}`}>{r(Math.abs(avail - spent))} {spent > avail ? 'over' : 'left'}</span></span><Bar value={spent} max={avail} /></a>)}</>}
-    <span className="min-h-4 flex-1" />{item(['account', 'Account and settings', UserRound])}
+    {/* Rows give up their spare height so nothing scrolls. In a very short window, rows that still don't fit wrap out of sight. */}
+    {lines.length > 0 && <h2 className="mx-2.5 mt-4 mb-1 shrink-0 text-[0.8125rem] font-semibold text-quiet">{monthName(month)} budget</h2>}
+    <div className="mb-1 flex min-h-0 flex-1 flex-col flex-wrap content-start overflow-clip">{lines.map(({ c, avail, spent }) =>
+      <a key={c.id} href="#budget" className="flex max-h-11 w-full grow basis-7.5 flex-col justify-center rounded-lg px-2.5 text-[0.8125rem] leading-4.5 hover:bg-[#e6e9f0]"><span className="mb-1 flex justify-between gap-2"><span className="truncate">{c.name}</span><span className={`shrink-0 ${spent > avail ? 'text-warn' : 'text-quiet'}`}>{r(Math.abs(avail - spent))} {spent > avail ? 'over' : 'left'}</span></span><Bar value={spent} max={avail} /></a>)}</div>
+    {item(['account', 'Account and settings', UserRound])}
   </nav>
 }
 
