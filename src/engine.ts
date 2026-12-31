@@ -2,7 +2,7 @@
 // Dates are ISO strings, days are counted from 1970, and months are counted from year 0 (2027-01 is 2027 * 12),
 // so nothing here is tied to a particular year.
 import { brandOf } from './brands.ts'
-import { counts, goalPlan, monthKey, monthOf, MONTHS, readPlan, savedIn, tracked, type Goal } from './goals.ts'
+import { counts, monthKey, monthOf, MONTHS, plannedIn, readPlan, tracked, type Goal } from './goals.ts'
 export * from './goals.ts'
 
 const DAY = 864e5
@@ -13,13 +13,13 @@ export type Kind = 'expense' | 'income'
 /** `limits` is January to December, repeated every year. `from` replaces it from a month ("2027-06") onwards,
  *  and `once` changes a single month. Read them with limitFor and write them with setLimit. */
 export type Cat = { id: string; name: string; kind: Kind; rollover: boolean; limits: number[]; from?: Record<string, number>; once?: Record<string, number> }
-/** `next`: pay that counts in the month after its date. */
+/** `next` is no longer used. It is kept so that older entries stay as they were saved. */
 export type Tx = { id: string; date: string; amount: number; cat: string; note: string; rec?: string; group?: string; next?: true }
 export type Freq = 'weekly' | 'fortnightly' | 'fourweekly' | 'monthly' | 'quarterly' | 'yearly'
 /** `through`: occurrences up to this date have already been turned into transactions.
  *  `last`: a monthly item that falls on the last working day of each month. */
 export type Rec = { id: string; name: string; amount: number; cat: string; freq: Freq; last?: true; start: string; end?: string; through: string }
-/** `opening` is the money in hand at the beginning of `start`. Nothing dated before `start` changes a figure from then on. */
+/** Nothing dated before `start` changes a figure from then on. `opening` is no longer used, but the account's settings must have it. */
 export type State = { v: 1; currency: string; opening: number; start: string; cats: Cat[]; tx: Tx[]; recs: Rec[]; goals: Goal[] }
 
 export const uid = () => crypto.randomUUID()
@@ -106,7 +106,7 @@ export function occurrences(r: Rec, until: string): string[] {
 
 /** Occurrences up to `until` that are not yet transactions. */
 export function pending(s: State, r: Rec, until: string): string[] {
-  const next = paysNext(s, r), done = new Set(MONTHSTEP[r.freq] ? s.tx.filter(t => t.rec === r.id && !!t.next === next).map(t => monthOf(t.date)) : [])
+  const done = new Set(MONTHSTEP[r.freq] ? s.tx.filter(t => t.rec === r.id).map(t => monthOf(t.date)) : [])
   return occurrences(r, until).filter(d => d > r.through && d >= s.start && !done.has(monthOf(d)))
 }
 
@@ -120,7 +120,7 @@ export function autopost(s: State, today: string): State {
   const recs = s.recs.map(r => {
     if (r.through >= today) return r
     changed = true
-    for (const date of pending(s, r, today)) if (!s.tx.some(t => t.id === occurrenceId(r, date))) tx.push({ id: occurrenceId(r, date), date, amount: r.amount, cat: r.cat, note: r.name, rec: r.id, ...(paysNext(s, r) ? { next: true as const } : {}) })
+    for (const date of pending(s, r, today)) if (!s.tx.some(t => t.id === occurrenceId(r, date))) tx.push({ id: occurrenceId(r, date), date, amount: r.amount, cat: r.cat, note: r.name, rec: r.id })
     return { ...r, through: today }
   })
   return changed ? { ...s, recs, tx: [...s.tx, ...tx] } : s
@@ -129,15 +129,10 @@ export function autopost(s: State, today: string): State {
 export function addRepeating(s: State, t: Tx, freq: Freq, today: string, last = false): State {
   const id = uid(), come = t.date <= today, others = s.tx.filter(x => x.id !== t.id)
   const rec: Rec = { id, name: t.note.slice(0, 80), amount: t.amount, cat: t.cat, freq, ...(last ? { last: true as const } : {}), start: t.date, through: come ? t.date : today }
-  return autopost({ ...s, recs: [...s.recs, rec], tx: come ? [...others, late(s, rec, { ...t, rec: id })] : others }, today)
+  return autopost({ ...s, recs: [...s.recs, rec], tx: come ? [...others, { ...t, rec: id }] : others }, today)
 }
-/** Pay from the second half of a month is for the next one, once it is set to arrive on the last working day. */
-const late = (s: State, r: Rec, t: Tx): Tx => paysNext(s, r) && +t.date.slice(8) > 15 ? { ...t, next: true } : t
-/** Saves changes to a repeating item. Pay already recorded keeps the month it counts in, unless it only now moves to the last working day. */
-export function setRec(s: State, r: Rec): State {
-  const old = s.recs.find(x => x.id === r.id), moved = !!old && !paysNext(s, old) && paysNext(s, r)
-  return { ...s, recs: old ? s.recs.map(x => x === old ? { ...r, through: x.through } : x) : [...s.recs, r], tx: moved ? s.tx.map(t => t.rec === r.id ? late(s, r, t) : t) : s.tx }
-}
+/** Saves changes to a repeating item. */
+export const setRec = (s: State, r: Rec): State => ({ ...s, recs: s.recs.some(x => x.id === r.id) ? s.recs.map(x => x.id === r.id ? { ...r, through: x.through } : x) : [...s.recs, r] })
 /** What it costs over the twelve months from today. */
 export const yearlyCost = (r: Rec, today: string) => r.amount * occurrences(r, shift(today, 364)).filter(d => d >= today).length
 
@@ -146,12 +141,10 @@ export const kindOf = (s: State) => {
   const m = new Map(s.cats.map(c => [c.id, c.kind]))
   return (id: string): Kind => m.get(id) ?? 'expense'
 }
-/** Pay that lands on the last working day is for the month after, so that is the month it counts in. The balance still changes on the day. */
-export const paysNext = (s: State, r?: Rec) => !!r?.last && kindOf(s)(r.cat) === 'income'
 /** Looks up what was recorded in a category in a month. */
 export function totals(s: State) {
-  const t = new Map<string, number>(), kind = kindOf(s)
-  for (const x of s.tx) { const m = monthOf(x.date) + (x.next && kind(x.cat) === 'income' ? 1 : 0), k = `${x.cat} ${m}`; if (counts(x.date, s.start, m)) t.set(k, (t.get(k) ?? 0) + x.amount) }
+  const t = new Map<string, number>()
+  for (const x of s.tx) if (counts(x.date, s.start)) { const k = `${x.cat} ${monthOf(x.date)}`; t.set(k, (t.get(k) ?? 0) + x.amount) }
   return (cat: string, m: number) => t.get(`${cat} ${m}`) ?? 0
 }
 export function carry(s: State, c: Cat, m: number, t = totals(s)): number {
@@ -170,78 +163,22 @@ export function everyday(s: State, m: number, days: number) {
   return { upTo, budget: sum(cats.map(c => limitFor(c, m) + carry(s, c, m))) }
 }
 
-// ---------- safe to spend ----------
-export function safeToSpend(s: State, today: string) {
-  const day = activeDay(s, today), m = monthOf(day), kind = kindOf(s), t = totals(s), end = iso(monthStart(m + 1) - 1)
-  let income = 0, spent = 0, bills = 0, saving = 0
-  for (const c of s.cats) c.kind === 'income' ? income += t(c.id, m) : spent += t(c.id, m)
-  for (const r of s.recs) {
-    const late = paysNext(s, r) ? 1 : 0, due = pending(s, r, end).filter(d => monthOf(d) + late === m).length * r.amount
-    kind(r.cat) === 'income' ? income += due : bills += due
-  }
-  for (const g of goalsOf(s)) saving += savedIn(g, m) + goalPlan(g, day).now
-  const left = income - spent - bills - saving
-  const daysLeft = monthDays(m) - +day.slice(8) + 1
-  const spentToday = sum(s.tx.filter(x => x.date === day && !x.rec && kind(x.cat) === 'expense').map(x => x.amount))
-  const perDay = Math.floor((left + spentToday) / daysLeft)
-  return { m, income, spent, bills, saving, left, daysLeft, spentToday, perDay, today: Math.max(0, perDay - spentToday) }
+// ---------- left to spend ----------
+/** A month's salary, counted from the 1st whatever day it is paid. The expected amount stands until the real one is recorded.
+ *  One typed or imported by hand takes the place of one that recorded itself, so they are never both counted. */
+export function salaryIn(s: State, m: number) {
+  const kind = kindOf(s), named = s.cats.some(c => c.id === 'salary'), pay = (cat: string) => named ? cat === 'salary' : kind(cat) === 'income'
+  const got = s.tx.filter(t => pay(t.cat) && t.date >= s.start && monthOf(t.date) === m), typed = got.filter(t => !t.rec)
+  const due = s.recs.filter(r => pay(r.cat)).flatMap(r => pending(s, r, iso(monthStart(m + 1) - 1)).filter(d => monthOf(d) === m).map(date => ({ date, amount: r.amount })))
+  const scheduled = [...got.filter(t => t.rec), ...due].sort((a, b) => a.date < b.date ? -1 : 1)
+  return sum([...typed, ...scheduled.slice(typed.length)].map(x => x.amount))
 }
-
-// ---------- year projection ----------
-/** One calendar year, day by day. It is worked out from the ledger's first year on, so each year starts where the last ended.
- *  Arrays are indexed by day of the year, `first` is the day number of 1 January, and `now` is -1 before the year begins. */
-export function project(s: State, today: string, year = yearOf(activeDay(s, today))) {
-  const lo = monthStart(Math.min(yearOf(s.start), year) * 12), first = monthStart(year * 12), stop = monthStart(year * 12 + 12), size = stop - lo, last = iso(stop - 1)
-  const zero = () => Array<number>(size).fill(0)
-  const spend = zero(), income = zero(), planned = zero(), planIn = zero(), toCome = Array<number>(12).fill(0), flex = zero(), save = zero()
-  const add = (a: number[], d: string, n: number) => { const i = idx(d) - lo; if (i >= 0 && i < size) a[i] += n }
-  const kind = kindOf(s), t = totals(s), startI = idx(s.start), day = activeDay(s, today), curM = monthOf(day)
-  for (const x of s.tx) add(kind(x.cat) === 'income' ? income : spend, x.date, x.amount)
-  const due: { date: string; rec: Rec }[] = [], recM = new Map<string, number>()
-  for (const r of s.recs) for (const d of pending(s, r, last)) {
-    const at = monthOf(d) + (paysNext(s, r) ? 1 : 0) - year * 12
-    if (kind(r.cat) === 'income' && at >= 0 && at < 12) toCome[at] += r.amount
-    if (yearOf(d) === year) due.push({ date: d, rec: r })
-    add(kind(r.cat) === 'income' ? planIn : planned, d, r.amount)
-    const k = `${r.cat} ${monthOf(d)}`; recM.set(k, (recM.get(k) ?? 0) + r.amount)
-  }
-  due.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
-  const goals = goalsOf(s), plans = goals.map(g => goalPlan(g, day))
-  let toSave = 0
-  for (let m = curM; m < year * 12 + 12; m++) {
-    const from = Math.max(idx(today) + 1, monthStart(m), startI), end = monthStart(m + 1) - 1
-    if (from <= end) for (const c of s.cats) if (c.kind === 'expense') {
-      const avail = limitFor(c, m) + (m === curM ? carry(s, c, m, t) : 0)
-      const rest = Math.max(0, avail - t(c.id, m) - (recM.get(`${c.id} ${m}`) ?? 0)) / (end - from + 1)
-      if (rest) for (let i = from; i <= end; i++) flex[i - lo] += rest
-    }
-    for (const p of plans) {
-      const n = m === curM ? p.now : p.ahead(m)
-      save[end - lo] += n; toSave += n
-    }
-  }
-  for (const g of goals) for (const x of g.saves) add(save, x.date, x.amount)
-  const balance = zero()
-  let b = s.opening
-  for (let i = 0; i < size; i++) {
-    if (i >= startI - lo) b += income[i] + planIn[i] - spend[i] - planned[i] - flex[i] - save[i]
-    balance[i] = b
-  }
-  // Month plan: the limit, or the known bills if they exceed it.
-  const months = MONTHS.map((_, k) => {
-    const m = year * 12 + k, at = monthStart(m) - first, days = monthDays(m)
-    let plan = 0, actual = 0, inc = 0
-    for (const c of s.cats) {
-      if (c.kind === 'expense') { plan += limitFor(c, m); actual += t(c.id, m) } else inc += t(c.id, m)
-    }
-    const range = (a: number[]) => sum(a.slice(monthStart(m) - lo, monthStart(m) - lo + days))
-    return { at, days, plan, actual, forecast: Math.round(actual + range(planned) + range(flex)), income: inc + toCome[k] }
-  })
-  const cut = (a: number[]) => a.slice(first - lo), days = stop - first
-  return { year, first, days, before: first > lo ? balance[first - lo - 1] : s.opening, now: Math.min(days - 1, Math.max(-1, idx(today) - first)), spend: cut(spend), planned: cut(planned), balance: cut(balance), due, months,
-    yearEnd: Math.round(balance[size - 1]), inGoals: toSave + sum(goals.map(g => g.initial + sum(g.saves.filter(x => x.date <= last).map(x => x.amount)))) }
+/** The one number: a month's salary, less what it plans to save, less what has been spent in it. Nothing is carried between months. */
+export function leftToSpend(s: State, m: number, today: string) {
+  const day = activeDay(s, today), t = totals(s), salary = salaryIn(s, m)
+  const savings = sum(goalsOf(s).map(g => plannedIn(g, m, day))), spent = sum(s.cats.filter(c => c.kind === 'expense').map(c => t(c.id, m)))
+  return { salary, savings, spent, left: salary - savings - spent }
 }
-export type Projection = ReturnType<typeof project>
 
 // ---------- parsing ----------
 /** "1,234.50", "1.234,50", "£12", "(12.00)" → signed minor units, or null. */

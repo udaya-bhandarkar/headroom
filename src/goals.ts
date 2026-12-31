@@ -10,7 +10,7 @@ const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
 
 /** `amount` a month from one month to another, both included, like 2027-01 to 2027-03. */
 export type Period = { from: string; to: string; amount: number }
-/** `initial` is the starting amount: saved before tracking began, so it counts towards the target and comes out of nothing else.
+/** `initial` is the starting amount: saved before tracking began, so it counts towards the target and is not part of any month's plan.
  *  `plan` is what to set aside and when. Months outside its periods are zero. Without one, what is left is spread evenly to the due date. */
 export type Goal = { id: string; name: string; target: number; initial: number; start: string; due: string; saves: { id: string; date: string; amount: number }[]; plan?: Period[] }
 
@@ -27,8 +27,8 @@ export function readPlan(x: unknown): Period[] {
   return plan
 }
 
-/** Whether an entry counts in a month's figures. From the month tracking starts, nothing dated before the start does. Earlier months keep their own record. */
-export const counts = (date: string, start: string, m = monthOf(date)) => date >= start || m < monthOf(start)
+/** Whether an entry counts in its month's figures. In the month tracking starts, nothing dated before the start does. Earlier months keep their own record. */
+export const counts = (date: string, start: string) => date >= start || monthOf(date) < monthOf(start)
 /** A goal as the figures see it: anything saved before tracking starts is part of the starting amount, and nothing was expected before then. */
 export function tracked<G extends Goal>(g: G, start: string): G {
   const early = g.saves.filter(x => x.date < start)
@@ -79,4 +79,12 @@ export function goalNote(q: GoalPlan, show: (n: number) => string): string {
   if (q.monthly) return 'Done for this month'
   if (q.next !== undefined) return `${q.begun ? 'Starts again' : 'Starts'} ${monthYear(q.next)}`
   return q.status === 'missed' ? 'Date passed' : 'Plan finished'
+}
+
+/** What a goal plans to set aside in a month. Putting money in during the month doesn't change it. A past month is worked out as it stood then. */
+export function plannedIn(g: Goal, m: number, today: string): number {
+  const current = monthOf(today < g.start ? g.start : today)
+  if (m < monthOf(g.start)) return 0
+  if (m >= current) { const q = goalPlan(g, today); return m === current ? q.monthly : q.ahead(m) }
+  return goalPlan({ ...g, saves: g.saves.filter(x => monthOf(x.date) <= m) }, `${monthKey(m)}-01`).monthly
 }

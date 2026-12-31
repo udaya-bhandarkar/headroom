@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { digitsOf, monthName, monthOf, parseAmount, yearOf, type Freq, type Projection, type Rec, type State, type Tx } from './engine.ts'
+import { digitsOf, monthName, monthOf, parseAmount, yearOf, type Freq, type Rec, type State, type Tx } from './engine.ts'
 import { Stepper } from './ui.tsx'
 import { FREQ, LAST } from './figures.ts'
 
-export type Open = { k: 'tx'; id?: string; split?: boolean; date?: string; note?: string } | { k: 'search' } | { k: 'cat'; id?: string } | { k: 'rec'; rec?: Rec; income?: boolean } | { k: 'goal' } | { k: 'import' } | { k: 'opening' }
+export type Open = { k: 'tx'; id?: string; split?: boolean; date?: string; note?: string } | { k: 'search' } | { k: 'cat'; id?: string } | { k: 'rec'; rec?: Rec; income?: boolean } | { k: 'goal' } | { k: 'import' } | { k: 'start' }
 export type Route = 'today' | 'budget' | 'entries' | 'more' | 'bills' | 'goals' | 'year' | 'account'
 /** What the account screen has to say after signing in, signing out or deleting. */
 export type News = { failed?: boolean; done?: string }
@@ -11,8 +11,6 @@ export type News = { failed?: boolean; done?: string }
 export type Look = { text: string; all: boolean; sel?: string; open?: boolean }
 export type Ctx = {
   s: State; today: string
-  /** The year being looked at, and the year today falls in. */
-  p: Projection; current: Projection
   up: (f: (s: State) => State, msg?: string, undo?: boolean) => void
   open: (d: Open | null) => void
   go: (r: Route) => void

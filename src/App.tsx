@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { activeDay, autopost, localToday, monthOf, project, type State } from './engine.ts'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { activeDay, autopost, localToday, monthOf, type State } from './engine.ts'
 import { AppCtx, type Ctx, type Look, type News, type Open, type Route } from './ctx.tsx'
 import { back, returned, useEmail } from './auth.ts'
 import { clear, edit, useLedger } from './store.ts'
@@ -7,7 +7,7 @@ import { eraseEverywhere, useCloud } from './cloud.ts'
 import { rebase } from './sync.ts'
 import { Bills, Budget, Entries, Goals, More, Today, Year } from './views.tsx'
 import { Account, Setup } from './account.tsx'
-import { CatDialog, GoalDialog, ImportDialog, OpeningDialog, RecDialog, SearchDialog, TxDialog } from './dialogs.tsx'
+import { CatDialog, GoalDialog, ImportDialog, StartDialog, RecDialog, SearchDialog, TxDialog } from './dialogs.tsx'
 
 const VIEWS = { today: Today, budget: Budget, entries: Entries, more: More, bills: Bills, goals: Goals, year: Year, account: Account }
 const routeNow = (): Route => { const h = location.hash.slice(1); return h in VIEWS ? h as Route : 'today' }
@@ -19,7 +19,7 @@ export function App() {
   const [toast, setToast] = useState<{ msg: string; undo?: [State, State]; n: number } | null>(null), [picked, setMonth] = useState<number | null>(null), [look, setLook] = useState<Look>({ text: '', all: false })
   const live = useRef<State | null>(null)
   live.current = s ?? null
-  const month = picked ?? monthOf(s ? activeDay(s, today) : today), year = Math.floor(month / 12)
+  const month = picked ?? monthOf(s ? activeDay(s, today) : today)
 
   const put = useCallback((n: State) => { live.current = n; edit(n) }, [])
   useEffect(() => { const f = () => { const r = routeNow(); setRoute(r); setDlg(null); if (r === 'today' || r === 'more') setMonth(null); if (r !== 'entries') setLook({ text: '', all: false }); if (r !== 'account') tell({}) }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
@@ -45,18 +45,16 @@ export function App() {
     addEventListener('keydown', f); return () => removeEventListener('keydown', f)
   }, [open, go])
 
-  const current = useMemo(() => s ? project(s, today) : null, [s, today])
-  const p = useMemo(() => !s || !current || year === current.year ? current : project(s, today, year), [s, today, year, current])
   if (fail && s === undefined) return <Note alert>{fail}</Note>
   if (s === undefined) return null
   // Find out what the account holds before offering to start a new budget.
   if (!s && (cloud.kind === 'linking' || back && email === undefined)) return <Note>Checking your account…</Note>
   // No budget yet, so only the parts of the context the account screen needs.
-  if (!s || !p || !current) return <AppCtx.Provider value={{ open, today, news, tell, synced: false } as unknown as Ctx}>{route === 'account' ? <Account bare />
+  if (!s) return <AppCtx.Provider value={{ open, today, news, tell, synced: false } as unknown as Ctx}>{route === 'account' ? <Account bare />
     : <Setup today={today} linked={!!email && !!linked} done={n => { edit(n); navigator.storage?.persist?.(); setMonth(null) }} />}</AppCtx.Provider>
 
   const ctx: Ctx = {
-    s, today, p, current, open, go, month, setMonth, look, setLook, news, tell,
+    s, today, open, go, month, setMonth, look, setLook, news, tell,
     show: t => { setMonth(monthOf(t.date)); setLook({ text: '', all: false, sel: t.id, open: true }); go('entries') },
     synced: !!email && !!linked && cloud.kind !== 'separate',
     up: (f, msg, undo) => { const was = live.current!, now = f(was); put(now); if (msg) setToast({ msg, undo: undo ? [now, was] : undefined, n: Date.now() }) },
@@ -70,6 +68,6 @@ export function App() {
       {fail && <div className="rounded-lg bg-warn px-4 py-3 text-white shadow-raised">{fail}</div>}
       {toast && <div key={toast.n} className="flex min-h-12 items-center gap-3 rounded-lg bg-ink pl-4 text-white shadow-raised"><span className={toast.undo ? '' : 'pr-4'}>{toast.msg}</span>{toast.undo && <button type="button" className="min-h-12 px-4 font-semibold text-[#a9bdf7]" onClick={() => { const n = rebase(...toast.undo!, live.current); if (n) put(n); setToast(null) }}>Undo</button>}</div>}</div>
     {d && <div key={dlg!.n}>{d.k === 'tx' ? <TxDialog id={d.id} split={d.split} date={d.date} note={d.note} /> : d.k === 'search' ? <SearchDialog /> : d.k === 'cat' ? <CatDialog id={d.id} /> : d.k === 'rec' ? <RecDialog rec={d.rec} income={d.income} /> : d.k === 'goal' ? <GoalDialog />
-      : d.k === 'opening' ? <OpeningDialog /> : <ImportDialog />}</div>}
+      : d.k === 'start' ? <StartDialog /> : <ImportDialog />}</div>}
   </AppCtx.Provider>
 }

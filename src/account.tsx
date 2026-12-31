@@ -1,6 +1,6 @@
 // Signing in, the account and its data, and the first screen of a new budget.
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { autopost, digitsOf, emptyState, kindOf, parseAmount, shift, toCsv, uid, validate, yearOf, type State } from './engine.ts'
+import { autopost, digitsOf, emptyState, parseAmount, shift, toCsv, uid, validate, yearOf, type State } from './engine.ts'
 import { fmtNear, LONG, useApp } from './ctx.tsx'
 import { Err, Field, H2, Mark, Row } from './ui.tsx'
 import { Shell } from './shell.tsx'
@@ -16,12 +16,10 @@ async function readBackup(f: File): Promise<State> {
   return validate(x)
 }
 const backup = (name: string, s: object) => download(`headroom-${name}.json`, JSON.stringify(s), 'application/json')
-const amount = (n: number, cur: string) => new Intl.NumberFormat(undefined, { style: 'currency', currency: cur }).format(n / 10 ** digitsOf(cur))
 
 function Facts({ title, s, today }: { title: string; s: State; today: string }) {
-  const now = autopost(s, today), kind = kindOf(now), last = now.tx.reduce((a, t) => t.date > a ? t.date : a, '')
-  const bal = now.tx.reduce((a, t) => t.date > today || t.date < s.start ? a : a + (kind(t.cat) === 'income' ? t.amount : -t.amount), now.opening) - now.goals.reduce((a, g) => a + g.saves.reduce((n, x) => x.date < s.start ? n : n + x.amount, 0), 0)
-  return <><h3 className="font-semibold">{title}</h3><dl className="my-2 grid gap-1 text-sm">{[['Balance', amount(bal, s.currency)], ['Entries', now.tx.length], ['Bills and goals', now.recs.length + now.goals.length], ['Latest entry', last ? fmtNear(last, today, { day: 'numeric', month: 'short' }) : 'None']].map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-quiet">{k}</dt><dd className="font-medium">{v}</dd></div>)}</dl></>
+  const now = autopost(s, today), last = now.tx.reduce((a, t) => t.date > a ? t.date : a, '')
+  return <><h3 className="font-semibold">{title}</h3><dl className="my-2 grid gap-1 text-sm">{[['Entries', now.tx.length], ['Bills and goals', now.recs.length + now.goals.length], ['Latest entry', last ? fmtNear(last, today, { day: 'numeric', month: 'short' }) : 'None']].map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-quiet">{k}</dt><dd className="font-medium">{v}</dd></div>)}</dl></>
 }
 /** For a device whose budget isn't linked to the account: upload it, or choose which of two to keep. */
 function MoveBudget({ here }: { here: State }) {
@@ -76,7 +74,7 @@ export function Account({ bare }: { bare?: boolean }) {
       {move && <Row title="Download this device’s budget" detail="It isn’t in your account" chevron onClick={() => backup(`device-${today}`, state)} />}
       {state && !bare && <><Row title="Export entries" detail="A spreadsheet file (CSV)" chevron onClick={() => download('headroom.csv', toCsv(state), 'text/csv')} />
         <Row title="Restore a backup" detail={synced ? 'Replaces your budget on every device' : 'Replaces what’s on this device'} chevron accept=".json,application/json" onFile={async f => { show(null); setNext(null); try { setNext(await readBackup(f)); setAsk('restore') } catch (x) { setErr((x as Error).message) } }} />
-        <Row title="Start date and balance" detail={`From ${fmtNear(state.start, today, { ...LONG, year: 'numeric' })}`} value={amount(state.opening, state.currency)} chevron onClick={() => open({ k: 'opening' })} />
+        <Row title="Start date" detail={`Tracking from ${fmtNear(state.start, today, { ...LONG, year: 'numeric' })}`} chevron onClick={() => open({ k: 'start' })} />
         <Row title="Currency" value={state.currency} detail="Can’t be changed later" /></>}</ul>
       {ask === 'restore' && next && state && <div className={box}><p>Replace your {state.tx.length} entries with the {next.tx.length} in this file{synced && ', on every device you use'}? Download your data first if you may want it back.</p>{buttons('Replace', 'Replacing…', () => { setAsk(null); replace(next) })}</div>}
     </section>}
@@ -99,14 +97,14 @@ const BY: Record<string, string> = { GB: 'GBP', US: 'USD', IN: 'INR', AU: 'AUD',
 export function Setup({ today, done, linked }: { linked: boolean; today: string; done: (s: State) => void }) {
   const [cur, setCur] = useState(BY[navigator.language.split('-')[1]] ?? 'GBP'), [err, setErr] = useState(''), [when, setWhen] = useState('last'), [lost, setLost] = useState(''), email = useEmail(), symbol = new Intl.NumberFormat(undefined, { style: 'currency', currency: cur }).formatToParts(0).find(p => p.type === 'currency')!.value
   return <main className="flex h-dvh flex-col overflow-y-auto lg:grid lg:grid-cols-2">
-    <section className="flex shrink-0 flex-col justify-between gap-8 bg-action px-6 pt-[max(calc(env(safe-area-inset-top)+0.75rem),2rem)] pb-8 text-white lg:p-20"><p className="flex items-center gap-2.5 text-xl font-semibold tracking-tight"><Mark className="size-8 rounded-lg ring-1 ring-white/30" />Headroom</p><h1 className="max-w-[11em] lg:my-auto text-[2.5rem] leading-[1.03] font-[650] tracking-[-0.045em] lg:text-6xl">Know what’s safe to spend today</h1></section>
+    <section className="flex shrink-0 flex-col justify-between gap-8 bg-action px-6 pt-[max(calc(env(safe-area-inset-top)+0.75rem),2rem)] pb-8 text-white lg:p-20"><p className="flex items-center gap-2.5 text-xl font-semibold tracking-tight"><Mark className="size-8 rounded-lg ring-1 ring-white/30" />Headroom</p><h1 className="max-w-[11em] lg:my-auto text-[2.5rem] leading-[1.03] font-[650] tracking-[-0.045em] lg:text-6xl">Know what’s left to spend this month</h1></section>
     <section className="mx-auto w-full max-w-md px-6 pt-7 pb-[max(env(safe-area-inset-bottom),2rem)] lg:self-center">
       <form onSubmit={e => {
         e.preventDefault()
-        const f = new FormData(e.currentTarget), get = (k: string) => { const v = String(f.get(k)).trim(); return v ? parseAmount(v, digitsOf(cur)) : 0 }, opening = get('opening'), pay = get('pay'), day = +(f.get('payday') || 1)
-        if (opening === null || pay === null || pay < 0) return setErr('Enter plain amounts, like 1250.50.')
+        const f = new FormData(e.currentTarget), get = (k: string) => { const v = String(f.get(k)).trim(); return v ? parseAmount(v, digitsOf(cur)) : 0 }, pay = get('pay'), day = +(f.get('payday') || 1)
+        if (pay === null || pay < 0) return setErr('Enter plain amounts, like 1250.50.')
         if (!Number.isInteger(day) || day < 1 || day > 31) return setErr('Enter your payday as a day from 1 to 31.')
-        const s = { ...emptyState(cur, today), opening }
+        const s = emptyState(cur, today)
         // January has 31 days, so any payday is a valid first date. Only paydays from today on are recorded.
         if (pay && when === 'last') s.recs.push({ id: uid(), name: 'Salary', amount: pay, cat: 'salary', freq: 'monthly', last: true, start: `${today.slice(0, 7)}-01`, through: shift(today, -1) })
         else if (pay) s.recs.push({ id: uid(), name: 'Salary', amount: pay, cat: 'salary', freq: 'monthly', start: `${yearOf(today)}-01-${String(day).padStart(2, '0')}`, through: shift(today, -1) })
@@ -115,7 +113,6 @@ export function Setup({ today, done, linked }: { linked: boolean; today: string;
         <h2 className="mb-4 text-2xl font-semibold tracking-tight">Set up your budget</h2>
         <div className="grid grid-cols-[2fr_3fr] gap-x-3 gap-y-4">
           <Field label="Currency" className="col-span-2"><select className="box" value={cur} onChange={e => setCur(e.target.value)}>{CUR.map(c => <option key={c} value={c}>{new Intl.DisplayNames(undefined, { type: 'currency' }).of(c)} ({c})</option>)}</select></Field>
-          <Field label="Money I have now" className="col-span-2"><input name="opening" className="box" inputMode="decimal" autoComplete="off" placeholder={`${symbol}0`} /></Field>
           <Field label="Monthly pay"><input name="pay" className="box" inputMode="decimal" autoComplete="off" placeholder={`${symbol}0`} /></Field>
           <Field label="Payday"><select className="box" value={when} onChange={e => setWhen(e.target.value)}><option value="last">Last working day</option><option value="day">Same date each month</option></select></Field>
           {when === 'day' && <Field label="Which date?" className="col-span-2"><input name="payday" className="box" inputMode="numeric" autoComplete="off" placeholder="1 to 31" /></Field>}</div>

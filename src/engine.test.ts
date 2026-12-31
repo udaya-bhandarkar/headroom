@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as e from './engine.ts'
-import { autopost, defaultCats, emptyState, guessCat, lastWorkday, project, safeToSpend, setRec, totals, validate } from './engine.ts'
+import { autopost, defaultCats, emptyState, guessCat, lastWorkday, leftToSpend, setRec, totals, validate } from './engine.ts'
 import { BRANDS, brandOf, complete } from './brands.ts'
 
 const base = (over: Partial<e.State> = {}): e.State => ({ ...e.emptyState('GBP', '2027-01-01'), ...over })
@@ -32,24 +32,14 @@ test('limits: a yearly pattern, changed for one month or from a month on, never 
   eq(at(e.setLimit(on, JAN + 3, 80, true), 2, 3, 6, 12), [100, 80, 80, 80])
   const flat = { ...c, limits: Array(12).fill(100) }; eq(e.setLimit(flat, JAN + 3, 100, true), flat)
 })
-test('years join up: bills, rollover, goals and the balance carry over New Year', () => {
-  const cats = e.defaultCats(), set = (id: string, n: number) => { const c = cats.find(c => c.id === id)!; c.limits = Array(12).fill(n); return c }
-  set('housing', 100000); set('gifts', 1000).rollover = true
-  const s = base({ start: '2027-11-10', opening: 50000, cats, recs: [rec({ id: 'i', cat: 'salary', amount: 300000, start: '2027-01-28', through: '2027-11-09' }), rec({ start: '2027-01-31', through: '2027-11-09' })],
-    goals: [{ id: 'g', name: 'g', target: 60000, initial: 0, start: '2027-11-10', due: '2028-04-30', saves: [] }] })
-  const a = e.project(s, '2027-11-10'), b = e.project(s, '2027-11-10', 2028)
-  // Two months of pay, rent, gifts and saving; then twelve, with the goal finished by April.
-  assert.equal(a.yearEnd, 50000 + 2 * (300000 - 100000 - 1000 - 10000)); assert.equal(a.inGoals, 20000)
-  assert.equal(b.yearEnd, a.yearEnd + 12 * (300000 - 100000 - 1000) - 40000); assert.equal(b.inGoals, 60000)
-  eq([a.days, b.days, b.now, b.balance.length, b.months[1].days], [365, 366, -1, 366, 29])
+test('years join up: bills and rollover carry over New Year', () => {
+  const cats = e.defaultCats(); const gifts = cats.find(c => c.id === 'gifts')!; gifts.limits = Array(12).fill(1000); gifts.rollover = true
+  const s = base({ start: '2027-11-10', cats, recs: [rec({ id: 'i', cat: 'salary', amount: 300000, start: '2027-01-28', through: '2027-11-09' }), rec({ start: '2027-01-31', through: '2027-11-09' })] })
   const n = e.autopost(s, '2028-01-02'); eq(n.tx.map(t => t.date), ['2027-11-28', '2027-12-28', '2027-11-30', '2027-12-31'])
   assert.equal(e.autopost(n, '2028-01-02'), n)
   assert.equal(e.carry(n, n.cats.find(c => c.id === 'gifts')!, JAN + 12), 2000)
-  const k = e.safeToSpend(n, '2028-01-02'); eq([k.m, k.income, k.bills, k.daysLeft], [JAN + 12, 300000, 100000, 30])
-  assert.equal(e.project(n, '2028-01-02', 2027).now, 364)
-  // A year before the ledger began holds nothing, and imported older entries never move the balance.
-  const old = e.project({ ...n, tx: [...n.tx, tx({ date: '2026-05-05', amount: 700 })] }, '2028-01-02', 2026)
-  eq([old.yearEnd, old.months[4].actual], [50000, 700])
+  // The new year's salary is expected, and nothing is left over from December.
+  eq(leftToSpend(n, JAN + 12, '2028-01-02'), { salary: 300000, savings: 0, spent: 0, left: 300000 })
 })
 test('autopost: posts once, respects deletes, does not double a moved monthly bill', () => {
   let s = base({ recs: [rec({ start: '2027-01-05' })] })
@@ -61,25 +51,35 @@ test('autopost: posts once, respects deletes, does not double a moved monthly bi
   assert.equal(e.autopost(s, '2027-02-25').tx.length, 2)
   assert.equal(e.autopost(s, '2027-03-20').tx.length, 3)
 })
-test('safe to spend: income - spent - bills - savings over the days left', () => {
-  const s = base({
-    recs: [rec({ id: 'i', cat: 'salary', amount: 300000, start: '2027-01-28' }), rec({ amount: 100000, start: '2027-01-25' })],
-    tx: [tx({ amount: 20000 }), tx({ date: '2027-01-22', amount: 1000 })],
-    goals: [{ id: 'g', name: 'g', target: 120000, initial: 0, start: '2027-01-01', due: '2027-12-31', saves: [] }],
-  })
-  const r = e.safeToSpend(s, '2027-01-22')
-  eq([r.income, r.spent, r.bills, r.saving, r.left, r.daysLeft], [300000, 21000, 100000, 10000, 169000, 10])
-  eq([r.perDay, r.today], [17000, 16000])
+test('left to spend: salary, less planned savings, less what was spent', () => {
+  const plan = [{ from: '2027-01', to: '2027-12', amount: 60000 }], goal = (saves: e.Goal['saves'] = []): e.Goal => ({ id: 'g', name: 'g', target: 720000, initial: 0, start: '2026-12-31', due: '2027-12-31', saves, plan })
+  const pay = rec({ id: 'i', name: 'Salary', cat: 'salary', amount: 250000, last: true, start: '2026-12-01', through: '2026-12-31' })
+  const s = base({ opening: 100000, recs: [pay], goals: [goal()] }), left = (x: e.State, d = '2027-01-01', m = JAN) => leftToSpend(autopost(x, d), m, d).left
+  // The whole month's salary counts from the 1st, and the day before tracking starts.
+  assert.equal(left(s), 190000); assert.equal(left(s, '2026-12-31'), 190000)
+  const spent = { ...s, tx: [tx({ amount: 5000, cat: 'groceries', date: '2027-01-01' })] }
+  assert.equal(left(spent), 185000); eq(leftToSpend(spent, JAN, '2027-01-01'), { salary: 250000, savings: 60000, spent: 5000, left: 185000 })
+  // Marking the savings as saved, all, part or more, never takes them off again.
+  for (const n of [1, 40000, 60000, 90000]) assert.equal(left({ ...spent, goals: [goal([{ id: 'v', date: '2027-01-02', amount: n }])] }, '2027-01-03'), 185000)
+  // Nor does payday, when the salary records itself, or changing that entry to the real amount.
+  const paid = autopost(spent, '2027-01-31'); assert.equal(paid.tx.length, 2); assert.equal(left(paid, '2027-01-31'), 185000)
+  assert.equal(left({ ...paid, tx: paid.tx.map(t => t.rec ? { ...t, amount: 251000 } : t) }, '2027-01-31'), 186000)
+  // Typed by hand instead, before or after payday, it replaces the expected one.
+  const typed = tx({ amount: 251000, cat: 'salary', date: '2027-01-28' })
+  for (const d of ['2027-01-28', '2027-01-31']) assert.equal(left({ ...spent, tx: [...spent.tx, typed] }, d), 186000)
+  assert.equal(left({ ...paid, tx: [...paid.tx, typed] }, '2027-01-31'), 186000)
+  // February starts fresh, whatever happened in January, and an opening balance or other income is no part of it.
+  const feb = { ...paid, tx: [...paid.tx, tx({ amount: 999999, cat: 'fun' }), tx({ amount: 700, cat: 'otherinc', date: '2027-02-01' })] }
+  assert.equal(left(feb, '2027-02-01', JAN + 1), 190000); assert.ok(left(feb, '2027-01-31') < 0); assert.equal(left({ ...s, opening: 0 }), 190000)
+  // A finished month still shows its own plan, whether or not it was saved.
+  assert.equal(left(paid, '2027-02-10'), 185000); assert.equal(left({ ...paid, goals: [goal([{ id: 'v', date: '2027-01-02', amount: 60000 }])] }, '2027-02-10'), 185000)
+  assert.equal(leftToSpend(s, JAN - 1, '2027-01-01').left, 0)
 })
-test('projection: year end reconciles by hand, before and during the year', () => {
-  const cats = e.defaultCats(); cats.find(c => c.id === 'groceries')!.limits = Array(12).fill(20000); cats.find(c => c.id === 'housing')!.limits = Array(12).fill(100000)
-  const s = base({ opening: 50000, cats, recs: [rec({ id: 'i', cat: 'salary', amount: 300000, start: '2027-01-28' }), rec({})],
-    goals: [{ id: 'g', name: 'g', target: 120000, initial: 0, start: '2027-01-01', due: '2027-12-31', saves: [] }] })
-  const want = 50000 + 12 * (300000 - 100000 - 20000) - 120000
-  const p = e.project(s, '2026-12-30')
-  assert.equal(p.yearEnd, want); assert.equal(p.now, -1); assert.equal(p.inGoals, 120000)
-  assert.equal(p.months[5].forecast, 120000)
-  assert.equal(e.project(s, '2027-01-01').yearEnd, want)
+test('left to spend: weekly pay, and savings spread evenly', () => {
+  const s = base({ recs: [rec({ id: 'i', cat: 'salary', amount: 50000, freq: 'weekly', start: '2027-01-01' })], goals: [{ id: 'g', name: 'g', target: 120000, initial: 0, start: '2027-01-01', due: '2027-12-31', saves: [] }] })
+  eq(leftToSpend(s, JAN, '2027-01-01'), { salary: 250000, savings: 10000, spent: 0, left: 240000 })
+  const typed = { ...autopost(s, '2027-01-10'), goals: [{ ...s.goals[0], saves: [{ id: 'v', date: '2027-01-05', amount: 10000 }] }] }
+  eq(leftToSpend(typed, JAN, '2027-01-10').left, 240000); assert.equal(leftToSpend({ ...typed, tx: [...typed.tx, tx({ cat: 'salary', amount: 51000 })] }, JAN, '2027-01-10').salary, 251000)
 })
 test('goal pace', () => {
   const g: e.Goal = { id: 'g', name: 'g', target: 120000, initial: 0, start: '2027-01-01', due: '2027-12-31', saves: [{ id: 'a', date: '2027-01-05', amount: 10000 }] }
@@ -142,23 +142,15 @@ test('the last working day steps back past weekends and bank holidays', () => {
   assert.equal(on(2018, 3), '2018-03-29') // Good Friday was the 30th
 })
 
-test('pay on the last working day counts in the month after, and reaches the balance on the day', () => {
+test('pay on the last working day counts in the month it is paid, and older entries are read the same way', () => {
   const s = emptyState('GBP', '2026-12-30')
-  s.opening = 50000
   s.recs.push({ id: 'pay', name: 'Salary', amount: 310000, cat: 'salary', freq: 'monthly', last: true, start: '2026-12-01', through: '2026-12-29' })
-  const jan = autopost(s, '2027-01-01')
-  assert.deepEqual(jan.tx.map(t => t.date), ['2026-12-31'])
-  assert.equal(safeToSpend(s, '2026-12-30').income, 0)
-  assert.equal(safeToSpend(jan, '2027-01-01').income, 310000)
-  assert.equal(safeToSpend(jan, '2027-01-01').today, 10000)
-  const p = project(jan, '2027-01-01')
-  assert.equal(p.before, 360000)
-  assert.equal(p.balance[27], 360000)
-  assert.equal(p.balance[28], 670000)
-  assert.ok(p.months.every(m => m.income === 310000))
-  assert.deepEqual(validate(JSON.parse(JSON.stringify(jan))).recs, jan.recs)
-  // The last day of January: this month still has its own pay, not two.
-  assert.equal(safeToSpend(autopost(jan, '2027-01-31'), '2027-01-31').income, 310000)
+  const jan = autopost(s, '2027-01-31'); assert.deepEqual(jan.tx.map(t => t.date), ['2026-12-31', '2027-01-29'])
+  for (const m of [JAN - 1, JAN, JAN + 1]) assert.equal(leftToSpend(jan, m, '2027-01-31').salary, 310000)
+  // Entries saved when pay counted in the month after keep that mark, which no longer does anything.
+  const old = { ...jan, tx: jan.tx.map(t => ({ ...t, next: true as const })) }
+  for (const m of [JAN - 1, JAN, JAN + 1]) assert.equal(leftToSpend(old, m, '2027-01-31').salary, 310000)
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(old))), old); assert.equal(autopost(old, '2027-01-31'), old)
 })
 
 test('shops are recognised from typed and bank wording', () => {
@@ -178,16 +170,11 @@ test('a name is finished from what was used before, then from known shops', () =
   assert.deepEqual(['te', 'tes', 'lun', 'tesco'].map(t => complete(t, used)), ['Texas grill', 'Tesco', 'Lunch with Sam', ''])
 })
 
-test('moving pay to the last working day, or deleting it, leaves past months alone', () => {
+test('moving pay to the last working day, or deleting it, leaves recorded entries alone', () => {
   const s = emptyState('GBP', '2027-05-01'), pay = { id: 'pay', name: 'Salary', amount: 100, cat: 'salary', freq: 'monthly' as const, start: '2027-05-01', through: '2027-04-30' }
   s.recs.push(pay)
-  const moved = autopost(setRec(autopost(s, '2027-06-17'), { ...pay, last: true }), '2027-07-01')
-  assert.deepEqual(moved.tx.map(t => t.date), ['2027-05-01', '2027-06-01', '2027-06-30'])
-  const months = (x: typeof s) => [4, 5, 6, 7].map(m => totals(x)('salary', 2027 * 12 + m))
-  assert.deepEqual(months(moved), [100, 100, 100, 0])
-  assert.deepEqual(months({ ...moved, recs: [] }), [100, 100, 100, 0])
-  assert.deepEqual(validate(JSON.parse(JSON.stringify(moved))).tx, moved.tx)
-  // Pay that used to arrive on the 28th was already for the month after.
-  const late = autopost({ ...s, recs: [{ ...pay, start: '2027-05-28' }] }, '2027-06-01')
-  assert.deepEqual(months(autopost(setRec(late, { ...late.recs[0], last: true }), '2027-06-30')), [0, 100, 100, 0])
+  const moved = autopost(setRec(autopost(s, '2027-06-17'), { ...pay, last: true }), '2027-07-31')
+  assert.deepEqual(moved.tx.map(t => t.date), ['2027-05-01', '2027-06-01', '2027-07-30'])
+  const months = (x: typeof s) => [4, 5, 6].map(m => totals(x)('salary', 2027 * 12 + m))
+  assert.deepEqual(months(moved), [100, 100, 100]); assert.deepEqual(months({ ...moved, recs: [] }), [100, 100, 100])
 })

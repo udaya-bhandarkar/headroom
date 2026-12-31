@@ -1,6 +1,6 @@
 # Headroom
 
-Local-first budget and expense tracker that shows what is safe to spend today. Data lives in this browser's IndexedDB and, when signed in, syncs to an account.
+Local-first budget and expense tracker that shows what is left to spend this month. Data lives in this browser's IndexedDB and, when signed in, syncs to an account.
 
 - `npm run dev`: run locally
 - `npm run build`: static site in `dist/` (any static host works)

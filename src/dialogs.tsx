@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CornerDownLeft, Delete, Plus, Search, X } from 'lucide-react'
-import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, MAX, MIN, monthKey, monthName, monthOf, parseCsv, PERIODS, readPlan, safeToSpend, setRec, shift, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Period, type Rec, type Tx, tracked } from './engine.ts'
+import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, leftToSpend, MAX, MIN, monthKey, monthName, monthOf, parseCsv, PERIODS, readPlan, setRec, shift, tracked, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Period, type Rec, type Tx } from './engine.ts'
 import { CatSelect, fmtDate, fmtNear, FreqSelect, LONG, MoneyInput, useApp, useMoney, type Repeats, type Route } from './ctx.tsx'
 import { Dialog, Dot, Err, Field, Logo, Pick, Sheet, shut } from './ui.tsx'
 import { budgetLines, newest } from './figures.ts'
@@ -8,7 +8,6 @@ import { brandOf, complete } from './brands.ts'
 
 const TYPES: [Kind, string][] = [['expense', 'Expense'], ['income', 'Income']]
 const TIMING = 'Moves earlier when that day is a weekend or a bank holiday in England.'
-const PAY = `${TIMING} It counts towards the month after, which is the month it pays for.`
 
 /** A name box that shows the logo as soon as it knows the shop, and finishes the name in grey. Tab, the right arrow or a tap takes it. */
 function NameInput({ value, onChange, cat, label, id, placeholder, max = 200 }: { value: string; onChange: (v: string) => void; cat: string; label: string; id?: string; placeholder?: string; max?: number }) {
@@ -75,7 +74,7 @@ export function TxDialog({ id, split: cut, date, note: called }: { id?: string; 
           <button type="button" className="link justify-self-start" onClick={() => setParts([...parts, { cat: 'other', amount: 0 }])}><Plus size={16} aria-hidden />Another part</button></div>}
         <div className="grid grid-cols-2 gap-3"><Field label="Date"><DateBox value={day} onChange={v => v && setDay(v)} /></Field>
           {bill ? <p className="label self-end pb-3">Recorded from your bills</p> : !split && <Field label="Repeats"><FreqSelect never value={repeat} onChange={setRepeat} /></Field>}</div>
-        {repeat?.last && <p className="note">{type === 'income' ? PAY : TIMING}</p>}
+        {repeat?.last && <p className="note">{TIMING}</p>}
         {day < s.start && <p className="note">Tracking starts on {fmtNear(s.start, today, LONG)}, so this is kept as a record and doesn’t change your figures.</p>}
         <Err>{missing}</Err></div>
       {touch && !split && <div role="group" aria-label="Amount keypad" className="grid grid-cols-3 border-t border-line bg-panel px-3 lg:hidden">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map(key => <button key={key} type="button" disabled={key === '.' && !digits} onClick={() => press(key)} aria-label={key === 'back' ? 'Delete last digit' : key === '.' ? 'Decimal point' : key}
@@ -148,7 +147,7 @@ export function RecForm({ rec, income }: { rec?: Rec; income?: boolean }) {
     <div className="grid gap-3 @min-[20rem]:grid-cols-2"><Field label="Amount"><MoneyInput label="Amount" value={r.amount} onChange={amount => set({ amount })} /></Field>
       <Field label="Category"><CatSelect kind={k} value={r.cat} onChange={cat => set({ cat })} /></Field></div>
     <Field label="Repeats"><FreqSelect value={r} onChange={v => set({ freq: v!.freq, last: v!.last })} /></Field>
-    {r.last && <p className="note -mt-1">{k === 'income' ? PAY : TIMING}</p>}
+    {r.last && <p className="note -mt-1">{TIMING}</p>}
     <div className="grid gap-3 @min-[20rem]:grid-cols-2"><Field label={r.last ? 'Starting from' : 'First date'}><DateBox value={r.start} onChange={start => set({ start })} /></Field><Field label="Last (optional)"><DateBox value={r.end ?? ''} onChange={v => set({ end: v || undefined })} /></Field></div>
     <p className="note">{rec ? 'Changes affect future dates. Entries already recorded stay as they are.' : `Dates since ${fmtNear(s.start, today, LONG)} that have already passed are recorded for you.`}</p>
   </Form>
@@ -171,7 +170,7 @@ export function GoalForm({ goal }: { goal?: Goal }) {
     <Field label="Name"><input className="box" maxLength={80} autoComplete="off" placeholder="Summer trip" value={g.name} onChange={e => set({ name: e.target.value })} /></Field>
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-1"><Field label="Target"><MoneyInput label="Target" value={g.target} onChange={target => set({ target })} /></Field><Field label="Needed by"><DateBox min={g.start} value={g.due} onChange={due => set({ due })} /></Field></div>
     <Field label="Starting amount"><MoneyInput label="Starting amount" value={g.initial} onChange={initial => set({ initial })} /></Field>
-    <p className="note -mt-1">Saved before you started tracking, so it isn’t taken off your money.</p>
+    <p className="note -mt-1">Saved before you started tracking.</p>
     <fieldset className="grid gap-3"><legend className="mb-1 font-semibold">Saving plan</legend>
       {!plan.length && <p className="note">Without a plan, what’s left is spread evenly until the date. Add periods to choose the months and amounts yourself.</p>}
       {plan.map((p, i) => <div key={i} className="grid gap-x-3 gap-y-2 border-b border-line pb-3 @min-[20rem]:grid-cols-2"><Field label="From"><input type="month" className="box" placeholder="2027-01" value={p.from} onChange={e => edit(i, { from: e.target.value })} /></Field><Field label="To"><input type="month" className="box" placeholder="2027-03" value={p.to} onChange={e => edit(i, { to: e.target.value })} /></Field>
@@ -190,22 +189,20 @@ export function SaveForm({ goal }: { goal: Goal }) {
   }}><div className="grid grid-cols-2 gap-3 lg:grid-cols-1"><Field label="Add money"><MoneyInput label="Add money" value={amount} onChange={setAmount} /></Field><Field label="On"><DateBox max={last} value={date} onChange={setDate} /></Field></div>
     <p className="note">This records the money as set aside. Move it in your bank yourself.</p></Form>
 }
-function OpeningForm() {
-  const { s, up, today } = useApp(), [n, setN] = useState(Math.abs(s.opening)), [neg, setNeg] = useState(s.opening < 0), [start, setStart] = useState(s.start)
-  return <Form onSave={() => {
+function StartForm() {
+  const { s, up } = useApp(), [start, setStart] = useState(s.start)
+  return <Form changed={start !== s.start} onSave={() => {
     if (!validDate(start) || !inRange(start)) return 'Choose a start date.'
-    up(s => ({ ...s, start, opening: neg && n ? -n : n }), 'Saved', true)
+    up(s => ({ ...s, start }), 'Saved', true)
   }}>
     <Field label="Start tracking on"><DateBox value={start} onChange={setStart} /></Field>
-    <Field label="Opening balance"><MoneyInput label="Opening balance" value={n} onChange={setN} /></Field>
-    <p className="note -mt-1">The money you have at the start of {validDate(start) ? fmtNear(start, today, LONG) : 'that day'}. Leave out what’s already in goals.</p>
-    <label className="check"><input type="checkbox" checked={neg} onChange={e => setNeg(e.target.checked)} />This was an overdraft</label></Form>
+    <p className="note -mt-1">Nothing before this day changes your figures.</p></Form>
 }
 const Alone = ({ title, children }: { title: string; children: ReactNode }) => { const { open } = useApp(); return <Sheet title={title} onClose={() => open(null)}>{children}</Sheet> }
 export const CatDialog = ({ id }: { id?: string }) => <Alone title={id ? 'Edit category' : 'Add category'}><CatForm id={id} /></Alone>
 export const RecDialog = ({ rec, income }: { rec?: Rec; income?: boolean }) => <Alone title={rec ? 'Edit' : 'Add bill or pay'}><RecForm rec={rec} income={income} /></Alone>
 export const GoalDialog = () => <Alone title="Add goal"><GoalForm /></Alone>
-export const OpeningDialog = () => <Alone title="Start date and balance"><OpeningForm /></Alone>
+export const StartDialog = () => <Alone title="Start date"><StartForm /></Alone>
 
 type Hit = { group: string; lead?: ReactNode; title: string; detail?: string; value?: string; on: () => void }
 /** ⌘K: finds pages, entries, categories, bills and goals, and starts new things. */
@@ -221,7 +218,7 @@ export function SearchDialog() {
       ...(q ? budgetLines(s, month, today).filter(l => has(l.c.name)).map(l => ({ group: 'Budget', lead: <span className="flex size-7 items-center justify-center"><Dot cat={l.c.id} /></span>, title: l.c.name, detail: monthName(month), value: !l.free ? `${r(Math.abs(l.avail - l.spent))} ${l.spent > l.avail ? 'over' : 'left'}` : r(l.spent), on: () => { setMonth(month); to('budget')() } })) : []),
       ...(q ? s.recs.filter(x => has(x.name)).map(x => ({ group: 'Bills and pay', lead: <Logo note={x.name} cat={x.cat} />, title: x.name, value: m(x.amount), on: to('bills') })) : []),
       ...(q ? s.goals.filter(g => has(g.name)).map(g => ({ group: 'Goals', title: g.name, value: `${r(goalPlan(g, today).saved)} of ${r(g.target)}`, on: to('goals') })) : []),
-      ...pages.filter(([, n]) => has(n)).map(([route, title]) => ({ group: 'Go to', title, value: route === 'today' ? `${m(safeToSpend(s, today).today)} safe today` : undefined, on: to(route) })),
+      ...pages.filter(([, n]) => has(n)).map(([route, title]) => ({ group: 'Go to', title, value: route === 'today' ? `${m(leftToSpend(s, month, today).left)} left to spend` : undefined, on: to(route) })),
       { group: 'Actions', title: q ? `New entry called “${text.trim()}”` : 'New entry', on: () => open({ k: 'tx', note: text.trim() }) },
       ...([['Add a bill or pay', () => open({ k: 'rec' })], ['Add a goal', () => open({ k: 'goal' })], ['Import from your bank', () => open({ k: 'import' })]] as [string, () => void][]).filter(([t]) => has(t)).map(([title, on]) => ({ group: 'Actions', title, on })),
     ]
