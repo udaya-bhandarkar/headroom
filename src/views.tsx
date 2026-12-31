@@ -56,7 +56,7 @@ export function Today() {
     <div className="@container flex flex-1 flex-col px-5 pt-4 pb-8 lg:px-6 lg:pb-5">
       {steps.length > 0 && (wide ? <div role="group" aria-label="Set up" className="mb-5 flex flex-wrap gap-2">{steps.map(([t, , , on]) => <button key={t} type="button" className="btn" onClick={on}>{t}</button>)}</div>
         : <ol className="mb-7 border-t border-line">{steps.map(([t, x, b, on]) => <li key={t} className="flex items-center gap-4 border-b border-line py-3"><div className="flex-1"><h2 className="font-semibold">{t}</h2><p className="text-quiet">{x}</p></div><button type="button" className="btn shrink-0" onClick={on}>{b}</button></li>)}</ol>)}
-      <H2 side="Bars are everyday spending">{monthName(month)} {Math.floor(month / 12)}</H2>
+      <H2>{monthName(month)} {Math.floor(month / 12)}</H2>
       <Timeline day={pick || day} onPick={setPick} />
       <div className="mt-6 grid gap-x-10 gap-y-7 lg:mt-5 lg:grid-cols-2 lg:gap-y-5 @min-[40rem]:grid-cols-3">
         <section><H2 side={n === days ? 'Last day' : `${days - n + 1} days left`}>Everyday spending</H2>
