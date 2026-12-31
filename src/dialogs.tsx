@@ -4,15 +4,22 @@ import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, 
 import { CatSelect, fmtDate, fmtNear, FreqSelect, LONG, MoneyInput, useApp, useMoney, type Repeats, type Route } from './ctx.tsx'
 import { Dialog, Dot, Err, Field, Logo, Pick, Sheet, shut } from './ui.tsx'
 import { budgetLines, newest } from './figures.ts'
-import { brandOf } from './brands.ts'
+import { brandOf, complete } from './brands.ts'
 
 const TYPES: [Kind, string][] = [['expense', 'Expense'], ['income', 'Income']]
 const TIMING = 'Moves earlier when that day is a weekend or a bank holiday in England.'
 const PAY = `${TIMING} It counts towards the month after, which is the month it pays for.`
 
-/** A name box that shows the logo as soon as it knows the shop. */
+/** A name box that shows the logo as soon as it knows the shop, and finishes the name in grey. Tab, the right arrow or a tap takes it. */
 function NameInput({ value, onChange, cat, label, id, placeholder, max = 200 }: { value: string; onChange: (v: string) => void; cat: string; label: string; id?: string; placeholder?: string; max?: number }) {
-  return <span className="relative block"><Logo note={value} cat={cat} className="absolute top-1/2 left-2 size-7 -translate-y-1/2 rounded-md lg:size-6" /><input id={id} aria-label={label} className="box pl-11 lg:pl-10" autoComplete="off" maxLength={max} placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)} /></span>
+  const { s } = useApp(), used = useMemo(() => [...new Set([...newest(s.tx).slice(0, 400).map(t => t.note), ...s.recs.map(r => r.name)])], [s.tx, s.recs])
+  const [typing, setTyping] = useState(false), box = useRef<HTMLInputElement>(null), full = typing ? complete(value, used) : '', name = full.length <= max ? full : ''
+  const take = () => { onChange(name); const el = box.current!; el.focus(); requestAnimationFrame(() => el.setSelectionRange(name.length, name.length)) }
+  return <span className="relative block"><Logo note={value} cat={cat} className="absolute top-1/2 left-2 size-7 -translate-y-1/2 rounded-md lg:size-6" />
+    <input ref={box} id={id} aria-label={label} aria-autocomplete="inline" className="box pl-11 lg:pl-10" autoComplete="off" maxLength={max} placeholder={placeholder} value={value} onChange={e => { setTyping(true); onChange(e.target.value) }} onBlur={() => setTyping(false)}
+      onKeyDown={e => { if (name && !e.shiftKey && !e.nativeEvent.isComposing && (e.key === 'Tab' || e.key === 'ArrowRight' && e.currentTarget.selectionStart === value.length)) { e.preventDefault(); take() } }} />
+    {name && <span className="pointer-events-none absolute inset-0 flex items-center overflow-hidden pr-3 pl-[calc(2.75rem+1px)] text-base whitespace-pre lg:pl-[calc(2.5rem+1px)] lg:text-[0.9375rem]"><span className="invisible">{value}</span>
+      <button type="button" tabIndex={-1} aria-label={`Use ${name}`} className="pointer-events-auto flex h-full items-center pr-6 text-quiet" onMouseDown={e => e.preventDefault()} onClick={take}>{name.slice(value.length)}<span className="key ml-2">Tab</span></button></span>}</span>
 }
 
 export function TxDialog({ id, split: cut, date, note: called }: { id?: string; split?: boolean; date?: string; note?: string }) {

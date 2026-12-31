@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as e from './engine.ts'
 import { autopost, defaultCats, emptyState, guessCat, lastWorkday, project, safeToSpend, setRec, totals, validate } from './engine.ts'
-import { BRANDS, brandOf } from './brands.ts'
+import { BRANDS, brandOf, complete } from './brands.ts'
 
 const base = (over: Partial<e.State> = {}): e.State => ({ ...e.emptyState('GBP', '2027-01-01'), ...over })
 const rec = (o: Partial<e.Rec>): e.Rec => ({ id: 'r', name: 'Rent', amount: 100000, cat: 'housing', freq: 'monthly', start: '2027-01-31', through: '2026-12-31', ...o })
@@ -170,6 +170,12 @@ test('shops are recognised from typed and bank wording', () => {
   assert.equal(guessCat(emptyState('GBP', '2027-01-01'), 'TFL TRAVEL CH'), 'transport')
   assert.equal(new Set(BRANDS.map(b => b.name)).size, BRANDS.length)
   assert.ok(BRANDS.every(b => defaultCats().some(c => c.id === b.cat)))
+})
+
+test('a name is finished from what was used before, then from known shops', () => {
+  assert.deepEqual(['sains', 'SAI', 'te', "sainsbury'", 'tesco', 's', '', 'zzz', 'lunch with'].map(t => complete(t, [])), ['Sainsbury’s', 'Sainsbury’s', 'Tesco', 'Sainsbury’s', '', '', '', '', ''])
+  const used = ['Texas grill', 'Lunch with Sam', 'TESCO STORES 3214 LONDON']
+  assert.deepEqual(['te', 'tes', 'lun', 'tesco'].map(t => complete(t, used)), ['Texas grill', 'Tesco', 'Lunch with Sam', ''])
 })
 
 test('moving pay to the last working day, or deleting it, leaves past months alone', () => {

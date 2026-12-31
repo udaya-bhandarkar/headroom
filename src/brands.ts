@@ -309,3 +309,13 @@ export function brandOf(note: string): Brand | null {
   seen.set(note, hit)
   return hit
 }
+
+const EVERYDAY = ['groceries', 'eating'], known = BRANDS.toSorted((a, b) => +EVERYDAY.includes(b.cat) - +EVERYDAY.includes(a.cat)).map(b => b.name)
+/** The full name for what has been typed so far, or nothing: one used before, newest first, then a shop we know, everyday ones first. */
+export function complete(typed: string, used: string[]): string {
+  const start = (v: string) => v.toLowerCase().replaceAll("'", '’'), t = start(typed), fits = (n: string) => n.length > typed.length && start(n).startsWith(t)
+  if (t.trim().length < 2) return ''
+  // A bank's wording, like "TESCO STORES 3214", is offered as the shop.
+  for (const n of used) if (fits(n)) { const shop = brandOf(n)?.name; return shop && start(shop) === t ? '' : shop && fits(shop) ? shop : n }
+  return known.some(n => start(n) === t) ? '' : known.find(fits) ?? ''
+}
