@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CornerDownLeft, Delete, Plus, Search, X } from 'lucide-react'
-import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, MAX, MIN, monthKey, monthName, monthOf, parseCsv, PERIODS, readPlan, safeToSpend, setRec, shift, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Period, type Rec, type Tx } from './engine.ts'
+import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, MAX, MIN, monthKey, monthName, monthOf, parseCsv, PERIODS, readPlan, safeToSpend, setRec, shift, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Period, type Rec, type Tx, tracked } from './engine.ts'
 import { CatSelect, fmtDate, fmtNear, FreqSelect, LONG, MoneyInput, useApp, useMoney, type Repeats, type Route } from './ctx.tsx'
 import { Dialog, Dot, Err, Field, Logo, Pick, Sheet, shut } from './ui.tsx'
 import { budgetLines, newest } from './figures.ts'
@@ -76,7 +76,7 @@ export function TxDialog({ id, split: cut, date, note: called }: { id?: string; 
         <div className="grid grid-cols-2 gap-3"><Field label="Date"><DateBox value={day} onChange={v => v && setDay(v)} /></Field>
           {bill ? <p className="label self-end pb-3">Recorded from your bills</p> : !split && <Field label="Repeats"><FreqSelect never value={repeat} onChange={setRepeat} /></Field>}</div>
         {repeat?.last && <p className="note">{type === 'income' ? PAY : TIMING}</p>}
-        {day < s.start && <p className="note">Your balance starts on {fmtNear(s.start, today, LONG)}, so this counts towards that month’s spending but not your balance.</p>}
+        {day < s.start && <p className="note">Tracking starts on {fmtNear(s.start, today, LONG)}, so this is kept as a record and doesn’t change your figures.</p>}
         <Err>{missing}</Err></div>
       {touch && !split && <div role="group" aria-label="Amount keypad" className="grid grid-cols-3 border-t border-line bg-panel px-3 lg:hidden">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map(key => <button key={key} type="button" disabled={key === '.' && !digits} onClick={() => press(key)} aria-label={key === 'back' ? 'Delete last digit' : key === '.' ? 'Decimal point' : key}
         className="flex h-[clamp(2.5rem,5.6dvh,3.25rem)] touch-manipulation items-center justify-center rounded-xl text-2xl font-medium select-none active:bg-track disabled:invisible">{key === 'back' ? <Delete size={24} strokeWidth={1.75} aria-hidden /> : key}</button>)}</div>}
@@ -158,7 +158,7 @@ export function GoalForm({ goal }: { goal?: Goal }) {
   const { s, up, today } = useApp(), { m } = useMoney(), day = activeDay(s, today), [g, setG] = useState<Goal>(goal ?? { id: uid(), name: '', target: 0, initial: 0, start: day, due: `${yearOf(shift(day, 90))}-12-31`, saves: [] })
   const set = (v: Partial<Goal>) => setG(g => ({ ...g, ...v }))
   const plan = g.plan ?? [], setPlan = (p: Period[]) => set({ plan: p.length ? p : undefined }), edit = (i: number, v: Partial<Period>) => setPlan(plan.map((p, k) => k === i ? { ...p, ...v } : p))
-  const ready = useMemo(() => { try { return g.plan && validDate(g.due) ? goalPlan({ ...g, plan: readPlan(g.plan) }, day) : undefined } catch { return } }, [g, day])
+  const ready = useMemo(() => { try { return g.plan && validDate(g.due) ? goalPlan(tracked({ ...g, plan: readPlan(g.plan) }, s.start), day) : undefined } catch { return } }, [g, day, s.start])
   const more = () => { const last = plan.reduce((a, p) => p.to > a ? p.to : a, ''), from = monthKey(last ? monthOf(`${last}-01`) + 1 : monthOf(day)), end = g.due.slice(0, 7); setPlan([...plan, { from, to: end > from ? end : from, amount: 0 }]) }
   return <Form changed={!goal || JSON.stringify(g) !== JSON.stringify(goal)} onSave={() => {
     if (!g.name.trim()) return 'Give the goal a name.'
@@ -170,19 +170,19 @@ export function GoalForm({ goal }: { goal?: Goal }) {
   }} onDelete={goal && (() => up(s => ({ ...s, goals: s.goals.filter(x => x.id !== goal.id) }), `${goal.name} deleted`, true))}>
     <Field label="Name"><input className="box" maxLength={80} autoComplete="off" placeholder="Summer trip" value={g.name} onChange={e => set({ name: e.target.value })} /></Field>
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-1"><Field label="Target"><MoneyInput label="Target" value={g.target} onChange={target => set({ target })} /></Field><Field label="Needed by"><DateBox min={g.start} value={g.due} onChange={due => set({ due })} /></Field></div>
-    <Field label="Already saved at the start"><MoneyInput label="Already saved at the start" value={g.initial} onChange={initial => set({ initial })} /></Field>
-    <p className="note -mt-1">Leave this money out of your starting balance, so it isn’t counted twice.</p>
+    <Field label="Starting amount"><MoneyInput label="Starting amount" value={g.initial} onChange={initial => set({ initial })} /></Field>
+    <p className="note -mt-1">Saved before you started tracking, so it isn’t taken off your money.</p>
     <fieldset className="grid gap-3"><legend className="mb-1 font-semibold">Saving plan</legend>
       {!plan.length && <p className="note">Without a plan, what’s left is spread evenly until the date. Add periods to choose the months and amounts yourself.</p>}
       {plan.map((p, i) => <div key={i} className="grid gap-x-3 gap-y-2 border-b border-line pb-3 @min-[20rem]:grid-cols-2"><Field label="From"><input type="month" className="box" placeholder="2027-01" value={p.from} onChange={e => edit(i, { from: e.target.value })} /></Field><Field label="To"><input type="month" className="box" placeholder="2027-03" value={p.to} onChange={e => edit(i, { to: e.target.value })} /></Field>
         <div className="flex items-end gap-2 @min-[20rem]:col-span-2"><div className="min-w-0 flex-1"><Field label="A month"><MoneyInput label={`Amount a month, period ${i + 1}`} value={p.amount} onChange={amount => edit(i, { amount })} /></Field></div><button type="button" className="flex h-11 w-9 items-center justify-center text-quiet lg:h-10" aria-label={`Remove period ${i + 1}`} onClick={() => setPlan(plan.filter((_, k) => k !== i))}><X size={16} aria-hidden /></button></div></div>)}
       {ready?.gap !== undefined && ready.status !== 'done' && <p role="status" className={`text-sm ${ready.gap < 0 ? 'text-warn' : 'text-quiet'}`}>{ready.gap ? `${m(Math.abs(ready.gap))} ${ready.gap < 0 ? 'short of' : 'over'} the target by the date.` : 'Reaches the target by the date.'}</p>}
       {plan.length < PERIODS && <button type="button" className="link justify-self-start" onClick={more}><Plus size={16} aria-hidden />Add a period</button>}</fieldset>
-    {g.saves.length > 0 && <div><h3 className="font-semibold">Money added</h3><ul>{g.saves.toSorted((a, b) => a.date < b.date ? 1 : -1).map(x => <li key={x.id} className="flex min-h-11 items-center gap-2 border-b border-line lg:min-h-9"><span className="flex-1">{fmtNear(x.date, today)}</span><span>{m(x.amount)}</span><button type="button" className="-mr-2 flex size-9 items-center justify-center text-quiet" aria-label={`Remove ${m(x.amount)} from ${fmtDate(x.date)}`} onClick={() => set({ saves: g.saves.filter(v => v !== x) })}><X size={16} aria-hidden /></button></li>)}</ul></div>}
+    {g.saves.length > 0 && <div><h3 className="font-semibold">Money added</h3><ul>{g.saves.toSorted((a, b) => a.date < b.date ? 1 : -1).map(x => <li key={x.id} className="flex min-h-11 items-center gap-2 border-b border-line lg:min-h-9"><span className="flex-1">{fmtNear(x.date, today)}<button type="button" className="link flex min-h-9 text-sm" aria-label={`Make ${m(x.amount)} from ${fmtDate(x.date)} a starting amount`} onClick={() => set({ initial: g.initial + x.amount, saves: g.saves.filter(v => v !== x) })}>Make starting</button></span><span>{m(x.amount)}</span><button type="button" className="-mr-2 flex size-9 items-center justify-center text-quiet" aria-label={`Remove ${m(x.amount)} from ${fmtDate(x.date)}`} onClick={() => set({ saves: g.saves.filter(v => v !== x) })}><X size={16} aria-hidden /></button></li>)}</ul></div>}
   </Form>
 }
 export function SaveForm({ goal }: { goal: Goal }) {
-  const { s, up, today } = useApp(), { m } = useMoney(), last = activeDay(s, today), [amount, setAmount] = useState(goalPlan(goal, last).now), [date, setDate] = useState(last)
+  const { s, up, today } = useApp(), { m } = useMoney(), last = activeDay(s, today), [amount, setAmount] = useState(goalPlan(tracked(goal, s.start), last).now), [date, setDate] = useState(last)
   return <Form save="Add to goal" onSave={() => {
     if (amount <= 0) return 'Enter an amount above zero.'
     if (!validDate(date) || !inRange(date) || date > last) return 'Choose a date that is not in the future.'
@@ -191,16 +191,21 @@ export function SaveForm({ goal }: { goal: Goal }) {
     <p className="note">This records the money as set aside. Move it in your bank yourself.</p></Form>
 }
 function OpeningForm() {
-  const { s, up, today } = useApp(), [n, setN] = useState(Math.abs(s.opening)), [neg, setNeg] = useState(s.opening < 0)
-  return <Form onSave={() => up(s => ({ ...s, opening: neg && n ? -n : n }), 'Starting balance saved', true)}>
-    <Field label={`Money you had on ${fmtNear(s.start, today, LONG)}`}><MoneyInput label="Starting balance" value={n} onChange={setN} /></Field>
+  const { s, up, today } = useApp(), [n, setN] = useState(Math.abs(s.opening)), [neg, setNeg] = useState(s.opening < 0), [start, setStart] = useState(s.start)
+  return <Form onSave={() => {
+    if (!validDate(start) || !inRange(start)) return 'Choose a start date.'
+    up(s => ({ ...s, start, opening: neg && n ? -n : n }), 'Saved', true)
+  }}>
+    <Field label="Start tracking on"><DateBox value={start} onChange={setStart} /></Field>
+    <Field label="Opening balance"><MoneyInput label="Opening balance" value={n} onChange={setN} /></Field>
+    <p className="note -mt-1">The money you have at the start of {validDate(start) ? fmtNear(start, today, LONG) : 'that day'}. Leave out what’s already in goals.</p>
     <label className="check"><input type="checkbox" checked={neg} onChange={e => setNeg(e.target.checked)} />This was an overdraft</label></Form>
 }
 const Alone = ({ title, children }: { title: string; children: ReactNode }) => { const { open } = useApp(); return <Sheet title={title} onClose={() => open(null)}>{children}</Sheet> }
 export const CatDialog = ({ id }: { id?: string }) => <Alone title={id ? 'Edit category' : 'Add category'}><CatForm id={id} /></Alone>
 export const RecDialog = ({ rec, income }: { rec?: Rec; income?: boolean }) => <Alone title={rec ? 'Edit' : 'Add bill or pay'}><RecForm rec={rec} income={income} /></Alone>
 export const GoalDialog = () => <Alone title="Add goal"><GoalForm /></Alone>
-export const OpeningDialog = () => <Alone title="Starting balance"><OpeningForm /></Alone>
+export const OpeningDialog = () => <Alone title="Start date and balance"><OpeningForm /></Alone>
 
 type Hit = { group: string; lead?: ReactNode; title: string; detail?: string; value?: string; on: () => void }
 /** ⌘K: finds pages, entries, categories, bills and goals, and starts new things. */

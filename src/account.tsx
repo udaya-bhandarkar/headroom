@@ -76,7 +76,7 @@ export function Account({ bare }: { bare?: boolean }) {
       {move && <Row title="Download this device’s budget" detail="It isn’t in your account" chevron onClick={() => backup(`device-${today}`, state)} />}
       {state && !bare && <><Row title="Export entries" detail="A spreadsheet file (CSV)" chevron onClick={() => download('headroom.csv', toCsv(state), 'text/csv')} />
         <Row title="Restore a backup" detail={synced ? 'Replaces your budget on every device' : 'Replaces what’s on this device'} chevron accept=".json,application/json" onFile={async f => { show(null); setNext(null); try { setNext(await readBackup(f)); setAsk('restore') } catch (x) { setErr((x as Error).message) } }} />
-        <Row title="Starting balance" detail={`On ${fmtNear(state.start, today, { ...LONG, year: 'numeric' })}`} value={amount(state.opening, state.currency)} chevron onClick={() => open({ k: 'opening' })} />
+        <Row title="Start date and balance" detail={`From ${fmtNear(state.start, today, { ...LONG, year: 'numeric' })}`} value={amount(state.opening, state.currency)} chevron onClick={() => open({ k: 'opening' })} />
         <Row title="Currency" value={state.currency} detail="Can’t be changed later" /></>}</ul>
       {ask === 'restore' && next && state && <div className={box}><p>Replace your {state.tx.length} entries with the {next.tx.length} in this file{synced && ', on every device you use'}? Download your data first if you may want it back.</p>{buttons('Replace', 'Replacing…', () => { setAsk(null); replace(next) })}</div>}
     </section>}

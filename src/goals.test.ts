@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { emptyState, goalIn, goalNote, goalPlan, monthOf, project, readPlan, safeToSpend, validate, type Goal } from './engine.ts'
+import { emptyState, everyday, goalIn, goalNote, goalPlan, goalsOf, idx, monthOf, project, readPlan, safeToSpend, totals, validate, type Goal, type State } from './engine.ts'
 import { goalsIn } from './figures.ts'
 import { apply, changes, fromRecords, toRecords } from './sync.ts'
 
@@ -70,4 +70,43 @@ test('plan: bad ones are refused, and good ones survive a backup and a sync', ()
   const s = at(five()); eq(validate(JSON.parse(JSON.stringify(s))), s); eq(fromRecords(toRecords(s)), s); assert.throws(() => validate(at([goal('g', 5, '2027-01-31', [P(2, 1, 5)])])), /goal plan/)
   const l = apply({ state: null, base: {}, cursor: 0, user: 'u' }, [...toRecords(s).values()].map((r, i) => ({ ...r, deleted: false, rev: i + 1 }))); eq(changes(l), []); eq(l.state!.goals.map(g => g.plan), five().map(g => g.plan))
   assert.equal(monthOf('2027-01-31'), JAN)
+})
+
+const NYE = '2026-12-31', NEW = '2027-01-01', inHand = (s: State, d: string, today = NYE) => { const p = project(s, today, +d.slice(0, 4)); return p.balance[idx(d) - p.first] }
+const fund = (s: State) => goalPlan(goalsOf(s)[0], s.start > NYE ? s.start : NYE)
+
+test('starting amount: money saved before tracking counts towards the goal and comes out of nothing', () => {
+  // The case that was reported: £600 put in on 31 December, with no income and no opening balance.
+  const was: State = { ...emptyState('GBP', NYE), goals: five() }, [g] = was.goals
+  assert.equal(inHand(was, NYE), -60000); assert.equal(safeToSpend(was, NYE).left, -60000)
+  // Made a starting amount, as the form does.
+  const now: State = { ...was, goals: [{ ...g, initial: g.initial + g.saves[0].amount, saves: [] }, ...was.goals.slice(1)] }
+  assert.equal(inHand(now, NYE), 0); assert.equal(safeToSpend(now, NYE).left, 0); assert.equal(goalsIn(now, monthOf(NYE), NYE), 0)
+  assert.equal(goalPlan(now.goals[0], NYE).saved, 60000); eq(now.goals[0].plan, FUND)
+  for (let m = JAN; m < JAN + 12; m++) assert.equal(goalsIn(now, m, NYE), 60000)
+  eq(goalPlan(now.goals[0], NYE).gap, 0)
+})
+test('start date: money in hand begins at the opening balance, and nothing earlier changes a figure', () => {
+  const tx = (date: string, amount: number, cat: string, o = {}) => ({ id: date + cat, date, amount, cat, note: cat, ...o })
+  const clean: State = { ...emptyState('GBP', NEW), opening: 250000, goals: five().map(g => ({ ...g, saves: [] })) }; clean.goals[0].initial = 60000
+  const s: State = { ...clean, goals: five(), tx: [tx(NYE, 300000, 'salary', { next: true }), tx('2026-12-20', 5000, 'groceries')] }
+  // The same goals and figures whether the £600 was marked or only dated before the start.
+  for (const today of [NYE, NEW, '2027-01-15', '2027-06-10']) {
+    eq(safeToSpend(s, today), safeToSpend(clean, today)); eq(project(s, today, 2027), project(clean, today, 2027))
+    for (let m = JAN; m < JAN + 12; m++) assert.equal(goalsIn(s, m, today), goalsIn(clean, m, today))
+  }
+  assert.equal(safeToSpend(s, NEW).income, 0); assert.equal(inHand(s, NEW, NEW) <= 250000, true); assert.equal(project(s, NEW, 2027).before, 250000)
+  const q = fund(s); eq([q.saved, q.left, q.gap, q.shortBy], [60000, 240000, 0, 0])
+  // Records are kept: December still shows what was spent in it.
+  assert.equal(totals(s)('groceries', JAN - 1), 5000); assert.equal(s.goals[0].saves.length, 1)
+  eq(fromRecords(toRecords(s)), s)
+})
+test('start date: part way through a month, earlier entries and savings are left out of it', () => {
+  const tx = (date: string, amount: number) => ({ id: date, date, amount, cat: 'groceries', note: '' }), mid = '2027-01-15'
+  const cats = emptyState('GBP', mid).cats.map(c => c.id === 'groceries' ? { ...c, rollover: true, limits: Array(12).fill(10000) } : c)
+  const s: State = { ...emptyState('GBP', mid), opening: 50000, cats, tx: [tx('2027-01-05', 7000), tx('2027-01-15', 1000)], goals: [goal('A', 1000, '2027-12-31', [P(1, 1, 300)], { saves: [save('2027-01-05', 200)] })] }
+  assert.equal(totals(s)('groceries', JAN), 1000); assert.equal(everyday(s, JAN, 31).upTo[30], 1000); assert.equal(safeToSpend(s, mid).spent, 1000)
+  assert.equal(inHand(s, mid, '2027-01-16'), 49000); assert.equal(fund({ ...s }).saved, 20000); assert.equal(goalsIn(s, JAN, mid), 30000)
+  // A goal that was already over before tracking still gives plain numbers.
+  for (const g of goalsOf({ ...s, goals: [goal('Old', 10, '2026-12-31', undefined, { start: '2026-11-01' })] })) for (const v of Object.values(goalPlan(g, mid))) if (typeof v === 'number') assert.ok(Number.isFinite(v))
 })

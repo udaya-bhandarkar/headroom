@@ -1,5 +1,5 @@
 // What more than one screen says about a budget.
-import { activeDay, carry, goalIn, goalPlan, idx, iso, kindOf, limitFor, monthOf, monthStart, occurrences, pending, shift, totals, type Cat, type Freq, type Rec, type State, type Tx } from './engine.ts'
+import { activeDay, carry, goalIn, goalPlan, goalsOf, idx, iso, kindOf, limitFor, monthOf, monthStart, occurrences, pending, shift, totals, type Cat, type Freq, type Rec, type State, type Tx } from './engine.ts'
 
 export const FREQ: Record<Freq, string> = { weekly: 'Weekly', fortnightly: 'Every 2 weeks', fourweekly: 'Every 4 weeks', monthly: 'Monthly', quarterly: 'Every 3 months', yearly: 'Yearly' }
 export const LAST = 'Last working day of the month'
@@ -26,7 +26,7 @@ export function dues(s: State, from: string, to: string): Due[] {
 /** What goals take out of a month. */
 export function goalsIn(s: State, month: number, today: string) {
   const day = activeDay(s, today)
-  return s.goals.reduce((n, g) => n + goalIn(g, goalPlan(g, day), month, monthOf(day)), 0)
+  return goalsOf(s).reduce((n, g) => n + goalIn(g, goalPlan(g, day), month, monthOf(day)), 0)
 }
 export type Line = { c: Cat; limit: number; roll: number; avail: number; spent: number; due: number; free: boolean }
 /** `free` has no limit, so it can’t go over. Every spending category in a month: its limit, what it carried in, and what has gone. */

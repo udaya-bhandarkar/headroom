@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CalendarDays, ChartLine, Import, Search, Target, UserRound } from 'lucide-react'
-import { activeDay, everyday, goalIn, goalNote, goalPlan, idx, iso, kindOf, monthDays, monthName, monthOf, MONTHS, monthStart, paysNext, safeToSpend, savedIn, setLimit, shift, totals, limitFor, yearlyCost, yearOf, type Goal, type State, type Tx } from './engine.ts'
+import { activeDay, everyday, goalIn, goalNote, goalPlan, goalsOf, idx, iso, kindOf, monthDays, monthName, monthOf, MONTHS, monthStart, paysNext, safeToSpend, savedIn, setLimit, shift, totals, limitFor, yearlyCost, yearOf, type Goal, type State, type Tx } from './engine.ts'
 import { fmtDate, fmtNear, LONG, MonthStep, useApp, useMoney, YearStep, type Route } from './ctx.tsx'
 import { Bar, Dot, Empty, Err, H2, Logo, Row, shut, useWide } from './ui.tsx'
 import { Figures, NewEntry, Shell, type Figure } from './shell.tsx'
@@ -53,7 +53,7 @@ export function Today() {
   const e = everyday(s, k.m, n), spent = e.upTo[n - 1], pace = Math.round(e.budget * n / monthDays(k.m)), ahead = spent - pace, left = k.perDay - k.spentToday
   const up = upcoming(s, today), pay = up.pay.find(x => x.next), soon = dues(s, day, shift(day, 31)).filter(d => !d.paid).slice(0, wide ? 3 : 6), recent = newest(s.tx.filter(t => t.date <= today)).slice(0, wide ? 3 : 6)
   // A budget started after payday has no pay in its first month, and a refund alone shouldn't start the figure.
-  const paid = up.pay.some(({ rec }) => { const late = paysNext(s, rec) ? 1 : 0; return s.tx.some(t => t.rec === rec.id && monthOf(t.date) + (t.next ? 1 : 0) === k.m) || dues(s, iso(monthStart(k.m - late)), lastOf(k.m - late)).some(d => !d.paid && d.rec === rec) })
+  const paid = up.pay.some(({ rec }) => { const late = paysNext(s, rec) ? 1 : 0; return s.tx.some(t => t.rec === rec.id && t.date >= s.start && monthOf(t.date) + (t.next ? 1 : 0) === k.m) || dues(s, iso(monthStart(k.m - late)), lastOf(k.m - late)).some(d => !d.paid && d.rec === rec) })
   const running = today >= s.start && k.income > 0 && (paid || !pay || k.m > monthOf(s.start))
   const first: Figure = k.left < 0 ? [`Short for ${name}`, m(-k.left), 'warn'] : left < 0 ? ['Over for today', m(-left), 'warn'] : ['Safe to spend today', m(left)]
   const say = k.left < 0 ? 'Spending, bills and goals come to more than this month’s income.' : left < 0 ? k.daysLeft > 1 ? 'A little over. Tomorrow’s figure adjusts for it.' : 'A little over, on the last day of the month.' : ''
@@ -204,7 +204,7 @@ function GoalCard({ g, on, onPick }: { g: Goal; on: boolean; onPick: () => void 
 /** Every goal, month by month, for one year. */
 function GoalTable() {
   const { s, today, month } = useApp(), { r } = useMoney(), day = activeDay(s, today), cur = monthOf(day), year = Math.floor(month / 12), months = Array.from({ length: 12 }, (_, i) => year * 12 + i)
-  const rows = s.goals.map(g => { const q = goalPlan(g, day); return { g, v: months.map(k => goalIn(g, q, k, cur)) } }), sum = (a: number[]) => a.reduce((n, x) => n + x, 0), tint = (k: number) => k === cur ? 'bg-pick' : ''
+  const rows = goalsOf(s).map(g => { const q = goalPlan(g, day); return { g, v: months.map(k => goalIn(g, q, k, cur)) } }), sum = (a: number[]) => a.reduce((n, x) => n + x, 0), tint = (k: number) => k === cur ? 'bg-pick' : ''
   const line = (name: string, v: number[], look: string) => <><th scope="row" className={`sticky left-0 h-9.5 truncate bg-white px-3 text-left ${look}`}>{name}</th>{v.map((n, i) => <td key={i} className={`num px-1.5 ${look} ${tint(months[i])}`}>{n ? r(n) : '–'}</td>)}<td className={`num px-2 font-semibold ${look}`}>{r(sum(v))}</td></>
   return <section className="border-b border-line pt-5 pb-6"><div className="flex flex-wrap items-center justify-between gap-x-4 px-5 lg:px-6"><h2 className="text-[1.0625rem] font-semibold tracking-tight">Month by month</h2><YearStep /></div>
     <p className="px-5 pb-1 text-sm text-quiet lg:px-6">Past months show what you saved, later ones what’s planned.</p>
@@ -213,18 +213,18 @@ function GoalTable() {
   </section>
 }
 export function Goals() {
-  const { s, open, today } = useApp(), { r } = useMoney(), day = activeDay(s, today), [sel, setSel] = useState(''), [tapped, setTapped] = useState(false), g = s.goals.find(g => g.id === sel) ?? s.goals[0], plans = s.goals.map(g => goalPlan(g, day))
+  const { s, open, today } = useApp(), { r } = useMoney(), day = activeDay(s, today), [sel, setSel] = useState(''), [tapped, setTapped] = useState(false), g = s.goals.find(g => g.id === sel) ?? s.goals[0], goals = goalsOf(s), plans = goals.map(g => goalPlan(g, day))
   return <Shell tab="goals" title="Goals" actions={<button type="button" className="btn main" onClick={() => open({ k: 'goal' })}>Add goal</button>} label={g?.name} sheet={tapped} onClose={() => setTapped(false)}
-    aside={g && <><h2 className="text-xl font-semibold tracking-tight max-lg:hidden">{g.name}</h2><p className="huge">{r(goalPlan(g, day).left)}</p><p className="mb-3 text-quiet">still to save</p><SaveForm key={`${g.id} ${g.saves.length}`} goal={g} /><div className="mt-7"><GoalForm key={JSON.stringify(g)} goal={g} /></div></>}>
+    aside={g && <><h2 className="text-xl font-semibold tracking-tight max-lg:hidden">{g.name}</h2><p className="huge">{r(plans[s.goals.indexOf(g)].left)}</p><p className="mb-3 text-quiet">still to save</p><SaveForm key={`${g.id} ${g.saves.length} ${s.start}`} goal={g} /><div className="mt-7"><GoalForm key={JSON.stringify(g)} goal={g} /></div></>}>
     {!g ? <Empty title="No goals yet">Name something you’re saving for and when you need it. Headroom works out the monthly amount, or you can plan it month by month.</Empty> : <><Figures list={[['Set aside this month', r(goalsIn(s, monthOf(day), today))], ['Saved so far', r(plans.reduce((n, q) => n + q.saved, 0))], ['Still to save', r(plans.reduce((n, q) => n + q.left, 0))]]} />
-      {s.goals.map(x => <GoalCard key={x.id} g={x} on={x === g} onPick={() => { setSel(x.id); setTapped(true) }} />)}<GoalTable /><p className="px-5 py-5 text-quiet lg:px-6">This month’s amounts are already kept out of what’s safe to spend.</p></>}
+      {goals.map(x => <GoalCard key={x.id} g={x} on={x.id === g.id} onPick={() => { setSel(x.id); setTapped(true) }} />)}<GoalTable /><p className="px-5 py-5 text-quiet lg:px-6">This month’s amounts are already kept out of what’s safe to spend.</p></>}
   </Shell>
 }
 
 const monthsBegun = (s: State, today: string) => (k: number) => k >= monthOf(s.start) && k <= monthOf(activeDay(s, today)) && today >= s.start
 export function Year() {
   const { s, p, today, setMonth } = useApp(), { r } = useMoney(), cur = monthOf(activeDay(s, today)), base = p.year * 12, over = p.now === p.days - 1, known = p.year >= yearOf(s.start), t = totals(s), begun = monthsBegun(s, today), now = Math.max(0, p.now)
-  const cols = p.months.map((x, i) => ({ ...x, k: base + i, seen: x.actual > 0 || begun(base + i), end: p.balance[x.at + x.days - 1] })), done = cols.filter(c => c.seen && c.k < cur), within = done.filter(c => c.actual <= c.plan).length, dip = known ? p.balance.findIndex((v, i) => i >= now && v < 0) : -1
+  const cols = p.months.map((x, i) => ({ ...x, k: base + i, seen: x.actual > 0 || begun(base + i), end: p.balance[x.at + x.days - 1] })), done = cols.filter(c => (known ? begun(c.k) : c.seen) && c.k < cur), within = done.filter(c => c.actual <= c.plan).length, dip = known ? p.balance.findIndex((v, i) => i >= now && v < 0) : -1
   const lines = budgetLines(s, cur, today), hi = Math.max(...cols.map(c => c.end), 1), tint = (k: number) => k === cur ? 'bg-pick' : '', go = (k: number) => { setMonth(k); location.hash = 'budget' }
   const cell = (l: Line, k: number): [ReactNode, string] => {
     const v = t(l.c.id, k), lim = limitFor(l.c, k)

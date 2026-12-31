@@ -10,7 +10,8 @@ const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
 
 /** `amount` a month from one month to another, both included, like 2027-01 to 2027-03. */
 export type Period = { from: string; to: string; amount: number }
-/** `plan` is what to set aside and when. Months outside its periods are zero. Without one, what is left is spread evenly to the due date. */
+/** `initial` is the starting amount: saved before tracking began, so it counts towards the target and comes out of nothing else.
+ *  `plan` is what to set aside and when. Months outside its periods are zero. Without one, what is left is spread evenly to the due date. */
 export type Goal = { id: string; name: string; target: number; initial: number; start: string; due: string; saves: { id: string; date: string; amount: number }[]; plan?: Period[] }
 
 /** The most periods a plan can have, which keeps a goal well inside the size the server accepts. */
@@ -24,6 +25,15 @@ export function readPlan(x: unknown): Period[] {
   if (plan.some(p => p.to < p.from)) no('A period can’t end before it starts.')
   if (plan.some((p, i) => i > 0 && p.from <= plan[i - 1].to)) no('Two periods cover the same month. Change their dates so they don’t overlap.')
   return plan
+}
+
+/** Whether an entry counts in a month's figures. From the month tracking starts, nothing dated before the start does. Earlier months keep their own record. */
+export const counts = (date: string, start: string, m = monthOf(date)) => date >= start || m < monthOf(start)
+/** A goal as the figures see it: anything saved before tracking starts is part of the starting amount, and nothing was expected before then. */
+export function tracked<G extends Goal>(g: G, start: string): G {
+  const early = g.saves.filter(x => x.date < start)
+  if (g.start >= start && !early.length) return g
+  return { ...g, start: g.start >= start ? g.start : g.due < start ? g.due : start, initial: g.initial + sum(early.map(x => x.amount)), saves: g.saves.filter(x => x.date >= start) }
 }
 
 export const savedIn = (g: Goal, m: number) => sum(g.saves.filter(x => monthOf(x.date) === m).map(x => x.amount))
