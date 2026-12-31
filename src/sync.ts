@@ -1,6 +1,6 @@
 // Offline-first sync. The device keeps the last copy the server confirmed ("base"); whatever differs
 // from it is an unsent change. There is no separate queue to lose or corrupt.
-import { defaultCats, emptyState, validate, type Cat, type Goal, type Rec, type State, type Tx } from './engine.ts'
+import { defaultCats, emptyState, fallback, validate, type Cat, type Goal, type Rec, type State, type Tx } from './engine.ts'
 
 type Data = Record<string, unknown>
 export type Row = { kind: string; id: string; data: Data; deleted: boolean; rev: number }
@@ -26,14 +26,14 @@ export function toRecords(s: State | null): Records {
   return out
 }
 
-/** Rebuilds a ledger, repairing links broken by edits made on two devices at once. */
-export function fromRecords(r: Records): State | null {
+/** Rebuilds a ledger, repairing links broken by edits made on two devices at once. `was` still knows what kind a deleted category was. */
+export function fromRecords(r: Records, was?: State | null): State | null {
   const all = <T,>(kind: string) => [...r.values()].filter(x => x.kind === kind).map(x => ({ ...x.data, id: x.id }) as T)
   const [set] = all<{ currency: string; opening: number; start: string }>('settings')
   if (!set) return null
   const cats = all<Cat & { pos: number }>('cat').sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1)).map(({ pos: _, ...c }) => c)
   for (const c of defaultCats()) if ((c.id === 'other' || c.id === 'otherinc') && !cats.some(x => x.id === c.id)) cats.push(c)
-  const ids = new Set(cats.map(c => c.id)), fix = <T extends { cat: string }>(x: T): T => ids.has(x.cat) ? x : { ...x, cat: 'other' }
+  const ids = new Set(cats.map(c => c.id)), fix = <T extends { cat: string }>(x: T): T => ids.has(x.cat) ? x : { ...x, cat: fallback(was?.cats.find(c => c.id === x.cat)?.kind) }
   const saves = all<Goal['saves'][0] & { goal: string }>('save')
   return validate({
     ...emptyState(set.currency, set.start), opening: set.opening, start: set.start, cats, tx: all<Tx>('tx').map(fix), recs: all<Rec>('rec').map(fix),
@@ -69,7 +69,7 @@ export function apply(l: Local, rows: Row[], sent: Change[] = []): Local {
       recs.set(k, { ...mine, data: { ...mine.data, through: row.data.through } }); touched = true
     }
   }
-  return { ...l, base, state: touched ? fromRecords(recs) : l.state }
+  return { ...l, base, state: touched ? fromRecords(recs, l.state) : l.state }
 }
 
 /** Replays the edit that turned `prev` into `next` onto a ledger that has moved on, so neither side is lost. */
@@ -83,7 +83,7 @@ export function rebase(prev: State | null, next: State | null, onto: State | nul
     out.set(k, r.kind === 'rec' && now && String(now.data.through) > String(r.data.through) ? { ...r, data: { ...r.data, through: now.data.through } } : r)
   }
   for (const k of a.keys()) if (!b.has(k)) out.delete(k)
-  return fromRecords(out)
+  return fromRecords(out, prev)
 }
 
 /** `user` is '' while the ledger isn't linked to an account. */

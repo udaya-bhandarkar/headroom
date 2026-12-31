@@ -3,7 +3,7 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
-import { autopost, emptyState, limitFor, setLimit, validate, type State, type Tx } from './engine.ts'
+import { autopost, defaultCats, emptyState, limitFor, setLimit, validate, type State, type Tx } from './engine.ts'
 import { adopt, changes, erase, eraseAll, forget, fromRecords, link, peek, rebase, signedOut, sync, toRecords, type Api, type Change, type Local, type Row, type Store } from './sync.ts'
 
 const eq: typeof assert.deepEqual = assert.deepEqual
@@ -102,6 +102,16 @@ test('category deleted on one device while used on another falls back to Everyth
   a.edit(s => ({ ...s, cats: s.cats.filter(c => c.id !== 'eating') })); b.edit(add(tx('t')))
   await a.sync(); await b.sync(); await a.sync(); await b.sync()
   eq([a.s.tx[0].cat, b.s.tx[0].cat], ['other', 'other']); await a.sync(); eq([changes(a.l), changes(b.l)], [[], []])
+})
+test('income category deleted on one device while used on another stays income', async () => {
+  const bonus = { id: 'bonus', name: 'Bonus', kind: 'income' as const, rollover: false, limits: Array(12).fill(0) }, drop = (s: State) => ({ ...s, cats: s.cats.filter(c => c.id !== 'bonus') })
+  const [a, b] = await pair({ cats: [...defaultCats(), bonus] })
+  a.edit(drop); b.edit(add(tx('t', { cat: 'bonus' })))
+  await a.sync(); await b.sync(); await a.sync(); await b.sync()
+  eq([a.s.tx[0].cat, b.s.tx[0].cat], ['otherinc', 'otherinc']); eq([changes(a.l), changes(b.l)], [[], []])
+  // The same when two tabs edit one ledger: the entry was added in one, the category deleted in the other.
+  const was: State = { ...emptyState('GBP', '2027-01-01'), cats: [...defaultCats(), bonus] }
+  eq(rebase(was, add(tx('t', { cat: 'bonus' }))(was), drop(was))!.tx[0].cat, 'otherinc')
 })
 test('limits dated in other years pass the database checks and reach the other device', async () => {
   const [a, b] = await pair(), feb28 = 2028 * 12 + 1

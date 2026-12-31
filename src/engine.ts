@@ -53,6 +53,8 @@ export const defaultCats = (): Cat[] => [
   C('salary', 'Salary', 'income'), C('otherinc', 'Other income', 'income'),
 ]
 export const FIXED_CATS = ['other', 'otherinc']
+/** Where things go when their category doesn't exist: income stays income. */
+export const fallback = (kind?: Cat['kind']) => kind === 'income' ? 'otherinc' : 'other'
 export const emptyState = (currency: string, today: string): State =>
   ({ v: 1, currency, opening: 0, start: today, cats: defaultCats(), tx: [], recs: [], goals: [] })
 
@@ -222,7 +224,7 @@ export function guessCat(s: State, note: string, kind?: Kind): string {
     const words = new Set(n.split(/[^a-z]+/))
     for (const [id, list] of Object.entries(WORDS)) if (has(id) && list.split(' ').some(w => words.has(w))) return id
   }
-  return kind === 'income' ? 'otherinc' : 'other'
+  return fallback(kind)
 }
 
 // ---------- CSV ----------

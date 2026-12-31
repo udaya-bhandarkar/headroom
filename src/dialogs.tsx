@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CornerDownLeft, Delete, Plus, Search, X } from 'lucide-react'
-import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, leftToSpend, MAX, MIN, monthKey, monthName, monthOf, parseCsv, PERIODS, readPlan, setRec, shift, tracked, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Period, type Rec, type Tx } from './engine.ts'
+import { activeDay, addRepeating, fallback, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, leftToSpend, MAX, MIN, monthKey, monthName, monthOf, parseCsv, PERIODS, readPlan, setRec, shift, tracked, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Period, type Rec, type Tx } from './engine.ts'
 import { CatSelect, fmtDate, fmtNear, FreqSelect, LONG, MoneyInput, useApp, useMoney, type Repeats, type Route } from './ctx.tsx'
 import { Dialog, Dot, Err, Field, Logo, Pick, Sheet, shut } from './ui.tsx'
 import { budgetLines, newest } from './figures.ts'
@@ -112,7 +112,7 @@ export function EntryForm({ t }: { t: Tx }) {
 
 function CatForm({ id }: { id?: string }) {
   const { s, up } = useApp(), [c, setC] = useState<Cat>(s.cats.find(x => x.id === id) ?? { id: uid(), name: '', kind: 'expense', rollover: false, limits: Array(12).fill(0) }), [del, setDel] = useState(false)
-  const used = s.tx.filter(t => t.cat === id).length + s.recs.filter(r => r.cat === id).length, other = s.cats.find(x => x.id === 'other')!.name
+  const used = s.tx.filter(t => t.cat === id).length + s.recs.filter(r => r.cat === id).length, rest = fallback(c.kind), other = s.cats.find(x => x.id === rest)!.name
   return <Form del={del ? 'Confirm delete' : 'Delete'} onSave={() => {
     const name = c.name.trim(), n = { ...c, name }
     if (!name) return 'Give the category a name.'
@@ -120,7 +120,7 @@ function CatForm({ id }: { id?: string }) {
     up(s => ({ ...s, cats: id ? s.cats.map(x => x.id === id ? { ...x, name, rollover: c.rollover } : x) : s.cats.toSpliced(s.cats.findIndex(x => x.id === 'other'), 0, n) }), 'Saved', true)
   }} onDelete={id && !FIXED_CATS.includes(id) ? () => {
     if (!del) { setDel(true); return false }
-    const mv = <T extends { cat: string }>(x: T) => x.cat === id ? { ...x, cat: 'other' } : x
+    const mv = <T extends { cat: string }>(x: T) => x.cat === id ? { ...x, cat: rest } : x
     up(s => ({ ...s, cats: s.cats.filter(x => x.id !== id), tx: s.tx.map(mv), recs: s.recs.map(mv) }), 'Category deleted', true)
   } : undefined}>
     <Field label="Name"><input className="box" maxLength={40} autoComplete="off" value={c.name} onChange={e => setC({ ...c, name: e.target.value })} /></Field>
