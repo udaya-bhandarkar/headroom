@@ -2,11 +2,12 @@
 // Dates are ISO strings, days are counted from 1970, and months are counted from year 0 (2027-01 is 2027 * 12),
 // so nothing here is tied to a particular year.
 import { brandOf } from './brands.ts'
+import { goalPlan, monthKey, monthOf, MONTHS, readPlan, savedIn, type Goal } from './goals.ts'
+export * from './goals.ts'
 
 const DAY = 864e5
 /** Dates outside this range are typing or import mistakes. */
 export const MIN = '2000-01-01', MAX = '2099-12-31'
-export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 export type Kind = 'expense' | 'income'
 /** `limits` is January to December, repeated every year. `from` replaces it from a month ("2027-06") onwards,
@@ -18,7 +19,6 @@ export type Freq = 'weekly' | 'fortnightly' | 'fourweekly' | 'monthly' | 'quarte
 /** `through`: occurrences up to this date have already been turned into transactions.
  *  `last`: a monthly item that falls on the last working day of each month. */
 export type Rec = { id: string; name: string; amount: number; cat: string; freq: Freq; last?: true; start: string; end?: string; through: string }
-export type Goal = { id: string; name: string; target: number; initial: number; start: string; due: string; saves: { id: string; date: string; amount: number }[] }
 export type State = { v: 1; currency: string; opening: number; start: string; cats: Cat[]; tx: Tx[]; recs: Rec[]; goals: Goal[] }
 
 export const uid = () => crypto.randomUUID()
@@ -27,9 +27,7 @@ export const idx = (d: string) => Math.round(Date.parse(d) / DAY)
 export const shift = (d: string, n: number) => iso(idx(d) + n)
 export const inRange = (d: string) => d >= MIN && d <= MAX
 export const yearOf = (d: string) => +d.slice(0, 4)
-export const monthOf = (d: string) => yearOf(d) * 12 + +d.slice(5, 7) - 1
 export const monthName = (m: number) => MONTHS[m % 12]
-const monthKey = (m: number) => `${Math.floor(m / 12)}-${String(m % 12 + 1).padStart(2, '0')}`
 /** Day number of the first of the month. */
 export const monthStart = (m: number) => Date.UTC(Math.floor(m / 12), m % 12, 1) / DAY
 export const monthDays = (m: number) => monthStart(m + 1) - monthStart(m)
@@ -169,22 +167,6 @@ export function everyday(s: State, m: number, days: number) {
   return { upTo, budget: sum(cats.map(c => limitFor(c, m) + carry(s, c, m))) }
 }
 
-// ---------- goals ----------
-export const savedIn = (g: Goal, m: number) => sum(g.saves.filter(x => monthOf(x.date) === m).map(x => x.amount))
-export const goalSaved = (g: Goal) => g.initial + sum(g.saves.map(x => x.amount))
-export function goalPlan(g: Goal, today: string) {
-  const day = today < g.start ? g.start : today, m = monthOf(day), dueM = monthOf(g.due), saved = goalSaved(g), left = Math.max(0, g.target - saved)
-  const thisMonth = savedIn(g, m), before = saved - thisMonth
-  const missed = left > 0 && g.due < day
-  const monthly = missed || dueM < m ? 0 : Math.ceil(Math.max(0, g.target - before) / (dueM - m + 1))
-  const now = Math.min(left, Math.max(0, monthly - thisMonth))
-  const later = dueM > m ? Math.ceil((left - now) / (dueM - m)) : 0
-  const startM = monthOf(g.start), span = dueM - startM + 1
-  const expected = g.initial + (g.target - g.initial) * Math.min(1, Math.max(0, m - startM) / span)
-  const status = left === 0 ? 'done' as const : missed ? 'missed' as const : saved + 1 < expected ? 'behind' as const : 'on track' as const
-  return { saved, left, monthly, now, later, dueM, status, expected, shortBy: Math.max(0, Math.round(expected - saved)) }
-}
-
 // ---------- safe to spend ----------
 export function safeToSpend(s: State, today: string) {
   const day = activeDay(s, today), m = monthOf(day), kind = kindOf(s), t = totals(s), end = iso(monthStart(m + 1) - 1)
@@ -231,7 +213,7 @@ export function project(s: State, today: string, year = yearOf(activeDay(s, toda
       if (rest) for (let i = from; i <= end; i++) flex[i - lo] += rest
     }
     for (const p of plans) {
-      const n = m === curM ? p.now : m <= p.dueM && p.status !== 'missed' ? Math.min(p.later, Math.max(0, p.left - p.now - p.later * (m - curM - 1))) : 0
+      const n = m === curM ? p.now : p.ahead(m)
       save[end - lo] += n; toSave += n
     }
   }
@@ -406,10 +388,11 @@ export function validate(x: any): State {
   const ids = new Set(cats.map(c => c.id))
   if (!FIXED_CATS.every(i => ids.has(i))) bad('built-in categories are missing')
   const cat = (v: unknown) => ids.has(v as string) ? v as string : bad('a record has an unknown category')
+  const plan = (v: unknown) => { try { return readPlan(v) } catch { return bad('goal plan') } }
   return {
     v: 1, currency: x.currency, opening: int(x.opening, 'opening balance', -Number.MAX_SAFE_INTEGER), start: day(x.start, 'start date'), cats,
     tx: x.tx.map((t: any) => ({ id: str(t.id, 'transaction id'), date: day(t.date, 'transaction date'), amount: int(t.amount, 'transaction amount', 1), cat: cat(t.cat), note: str(t.note, 'transaction note'), ...(t.rec ? { rec: str(t.rec, 'link') } : {}), ...(t.group ? { group: str(t.group, 'link') } : {}), ...(t.next === true ? { next: true as const } : {}) })),
     recs: x.recs.map((r: any) => ({ id: str(r.id, 'recurring id'), name: str(r.name, 'recurring name'), amount: int(r.amount, 'recurring amount', 1), cat: cat(r.cat), freq: r.freq in { ...DAYSTEP, ...MONTHSTEP } ? r.freq : bad('recurring schedule'), ...(r.last === true && r.freq === 'monthly' ? { last: true as const } : {}), start: day(r.start, 'recurring date', false), ...(r.end ? { end: day(r.end, 'recurring end', false) } : {}), through: day(r.through, 'recurring date', false) })),
-    goals: x.goals.map((g: any) => ({ id: str(g.id, 'goal id'), name: str(g.name, 'goal name'), target: int(g.target, 'goal target', 1), initial: int(g.initial, 'goal amount'), start: day(g.start, 'goal date', false), due: day(g.due, 'goal date', false), saves: Array.isArray(g.saves) ? g.saves.map((v: any) => ({ id: str(v.id, 'saving id'), date: day(v.date, 'saving date'), amount: int(v.amount, 'saving amount', 1) })) : bad('goal savings') })),
+    goals: x.goals.map((g: any) => ({ id: str(g.id, 'goal id'), name: str(g.name, 'goal name'), target: int(g.target, 'goal target', 1), initial: int(g.initial, 'goal amount'), start: day(g.start, 'goal date', false), due: day(g.due, 'goal date', false), saves: Array.isArray(g.saves) ? g.saves.map((v: any) => ({ id: str(v.id, 'saving id'), date: day(v.date, 'saving date'), amount: int(v.amount, 'saving amount', 1) })) : bad('goal savings'), ...(g.plan === undefined || g.plan?.length === 0 ? {} : { plan: plan(g.plan) }) })),
   }
 }

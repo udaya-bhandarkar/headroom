@@ -1,5 +1,5 @@
 // What more than one screen says about a budget.
-import { activeDay, carry, goalPlan, idx, iso, kindOf, limitFor, monthOf, monthStart, occurrences, pending, savedIn, shift, totals, type Cat, type Freq, type Rec, type State, type Tx } from './engine.ts'
+import { activeDay, carry, goalIn, goalPlan, idx, iso, kindOf, limitFor, monthOf, monthStart, occurrences, pending, shift, totals, type Cat, type Freq, type Rec, type State, type Tx } from './engine.ts'
 
 export const FREQ: Record<Freq, string> = { weekly: 'Weekly', fortnightly: 'Every 2 weeks', fourweekly: 'Every 4 weeks', monthly: 'Monthly', quarterly: 'Every 3 months', yearly: 'Yearly' }
 export const LAST = 'Last working day of the month'
@@ -23,10 +23,10 @@ export function dues(s: State, from: string, to: string): Due[] {
   return [...s.tx.flatMap((t): Due[] => { const rec = t.rec && recs.get(t.rec); return rec && t.date >= from && t.date <= to ? [{ date: t.date, rec, amount: t.amount, name: t.note, income: kind(t.cat) === 'income', paid: true }] : [] }),
     ...s.recs.flatMap(rec => pending(s, rec, to).filter(d => d >= from).map(date => ({ date, rec, amount: rec.amount, name: rec.name, income: kind(rec.cat) === 'income', paid: false })))].sort((a, b) => a.date < b.date ? -1 : 1)
 }
-/** What goals take out of a month: planned from now on, and what was really saved before that. */
+/** What goals take out of a month. */
 export function goalsIn(s: State, month: number, today: string) {
-  const day = activeDay(s, today), cur = monthOf(day)
-  return s.goals.reduce((n, g) => { const q = goalPlan(g, day); return n + (month === cur ? q.monthly : month < cur ? savedIn(g, month) : month <= q.dueM && q.status !== 'missed' ? q.later : 0) }, 0)
+  const day = activeDay(s, today)
+  return s.goals.reduce((n, g) => n + goalIn(g, goalPlan(g, day), month, monthOf(day)), 0)
 }
 export type Line = { c: Cat; limit: number; roll: number; avail: number; spent: number; due: number; free: boolean }
 /** `free` has no limit, so it can’t go over. Every spending category in a month: its limit, what it carried in, and what has gone. */

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CalendarDays, ChartLine, Import, Search, Target, UserRound } from 'lucide-react'
-import { activeDay, everyday, goalPlan, idx, iso, kindOf, monthDays, monthName, monthOf, MONTHS, monthStart, paysNext, safeToSpend, savedIn, setLimit, shift, totals, limitFor, yearlyCost, yearOf, type Goal, type State, type Tx } from './engine.ts'
+import { activeDay, everyday, goalIn, goalNote, goalPlan, idx, iso, kindOf, monthDays, monthName, monthOf, MONTHS, monthStart, paysNext, safeToSpend, savedIn, setLimit, shift, totals, limitFor, yearlyCost, yearOf, type Goal, type State, type Tx } from './engine.ts'
 import { fmtDate, fmtNear, LONG, MonthStep, useApp, useMoney, YearStep, type Route } from './ctx.tsx'
 import { Bar, Dot, Empty, Err, H2, Logo, Row, shut, useWide } from './ui.tsx'
 import { Figures, NewEntry, Shell, type Figure } from './shell.tsx'
@@ -160,7 +160,7 @@ export function Budget() {
 
 export function More() {
   const { s, today, current } = useApp(), { r } = useMoney(), { email, label } = useSync(), day = activeDay(s, today), month = monthOf(day), due = total(dues(s, day, lastOf(month)).filter(d => !d.paid && !d.income))
-  const rows: [Route, string, string, typeof Target][] = [['bills', 'Bills', due ? `${r(due)} still due in ${monthName(month)}` : s.recs.length ? `All paid for ${monthName(month)}` : 'Rent, energy and subscriptions', CalendarDays], ['goals', 'Goals', s.goals.length ? `${r(goalsIn(s, month, today))} a month set aside` : 'Save towards something', Target],
+  const rows: [Route, string, string, typeof Target][] = [['bills', 'Bills', due ? `${r(due)} still due in ${monthName(month)}` : s.recs.length ? `All paid for ${monthName(month)}` : 'Rent, energy and subscriptions', CalendarDays], ['goals', 'Goals', s.goals.length ? `${r(goalsIn(s, month, today))} set aside this month` : 'Save towards something', Target],
     ['year', 'Year', `${r(current.yearEnd)} forecast for 31 December`, ChartLine], ['account', 'Account and settings', email ? label || 'Signed in' : 'Not signed in', UserRound]]
   return <Shell tab="more" title="More"><ul className="px-5 lg:max-w-xl lg:px-6">{rows.map(([to, name, detail, Icon]) => <Row key={to} title={name} detail={detail} chevron onClick={() => { location.hash = to }} lead={<span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-side"><Icon size={20} aria-hidden /></span>} />)}</ul></Shell>
 }
@@ -185,21 +185,39 @@ export function Bills() {
   </Shell>
 }
 
+/** How a goal's plan is doing against its target and its earlier months. */
+function PlanNote({ g }: { g: Goal }) {
+  const { s, today } = useApp(), { m } = useMoney(), q = goalPlan(g, activeDay(s, today)), by = fmtDate(g.due, { ...LONG, year: 'numeric' })
+  if (q.gap === undefined || q.status === 'done') return null
+  return <>{q.status === 'missed' ? <span className="text-warn">{m(q.left)} short on {by}.</span> : q.gap < 0 ? <span className="text-warn">The plan leaves you {m(-q.gap)} short on {by}.</span> : q.gap > 0 ? `The plan goes ${m(q.gap)} over the target by ${by}.` : `The plan reaches the target by ${by}.`}
+    {q.shortBy > 0 && <span className="text-warn"> {m(q.shortBy)} planned for earlier months hasn’t been saved.</span>}</>
+}
 function GoalCard({ g, on, onPick }: { g: Goal; on: boolean; onPick: () => void }) {
-  const { s, today } = useApp(), { r } = useMoney(), day = activeDay(s, today), q = goalPlan(g, day), late = q.status === 'behind' || q.status === 'missed', cur = monthOf(day), six = Array.from({ length: 6 }, (_, i) => cur - 5 + i).map(k => ({ k, v: savedIn(g, k) })), top = Math.max(...six.map(x => x.v), 1)
+  const { s, today } = useApp(), { m, r } = useMoney(), day = activeDay(s, today), q = goalPlan(g, day), late = q.status === 'behind' || q.status === 'missed', cur = monthOf(day), six = Array.from({ length: 6 }, (_, i) => cur - 5 + i).map(k => ({ k, v: savedIn(g, k) })), top = Math.max(...six.map(x => x.v), 1)
   return <section onClick={onPick} className={`cursor-pointer border-b border-line px-5 py-6 lg:px-6 ${on ? 'lg:bg-pick' : 'hover:bg-panel'}`}>
-    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1"><h2 className="text-xl font-semibold tracking-tight"><button type="button" aria-current={on || undefined} className="text-left break-words">{g.name}</button></h2><span className={`font-medium ${late ? 'text-warn' : 'text-gain'}`}>{q.status === 'done' ? 'Reached' : q.status === 'missed' ? 'Date passed' : late ? `${r(q.shortBy)} behind` : 'On track'}</span><span className="text-quiet lg:ml-auto">By {fmtDate(g.due, { ...LONG, year: 'numeric' })}</span></div>
-    <div className="mt-2 grid items-end gap-x-12 gap-y-4 lg:grid-cols-2"><div><p className="mb-3 text-[2.5rem] leading-tight font-semibold tracking-[-0.035em]">{r(q.saved)} <span className="text-base font-normal tracking-normal text-quiet">of {r(g.target)}</span></p><Bar value={Math.min(q.saved, g.target)} max={g.target} mark={q.status === 'done' ? undefined : q.expected} thick />
-      <p className="mt-3">{q.status === 'done' ? 'You have all of it.' : q.status === 'missed' ? `${r(q.left)} short. Choose a new date to carry on.` : `${r(q.monthly)} a month gets you there. The line marks where you’d planned to be.`}</p></div>
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1"><h2 className="text-xl font-semibold tracking-tight"><button type="button" aria-current={on || undefined} className="text-left break-words">{g.name}</button></h2><span className={`font-medium ${late ? 'text-warn' : 'text-gain'}`}>{goalNote(q, r)}</span><span className="text-quiet lg:ml-auto">By {fmtDate(g.due, { ...LONG, year: 'numeric' })}</span></div>
+    <div className="mt-2 grid items-end gap-x-12 gap-y-4 lg:grid-cols-2"><div><p className="mb-3 text-[2.5rem] leading-tight font-semibold tracking-[-0.035em]">{r(q.saved)} <span className="text-base font-normal tracking-normal text-quiet">of {r(g.target)}</span></p><Bar value={Math.min(q.saved, g.target)} max={g.target} mark={q.status === 'done' || q.gap !== undefined && !q.shortBy ? undefined : q.expected} thick />
+      <p className="mt-3">{q.status === 'done' ? 'You have all of it.' : q.gap !== undefined ? <>{q.monthly ? !q.now && `${m(q.thisMonth)} saved this month. ` : 'Nothing to set aside this month. '}<PlanNote g={g} /></> : q.status === 'missed' ? `${r(q.left)} short. Choose a new date to carry on.` : `${r(q.monthly)} a month gets you there. ${late ? `You’re ${r(q.shortBy)} behind the line, which marks an even pace.` : 'The line marks where you’d planned to be.'}`}</p></div>
       <div className="flex gap-2 text-center text-[0.8125rem] max-lg:hidden">{six.map(({ k, v }) => <div key={k} className="flex h-24 flex-1 flex-col justify-end"><span>{v ? r(v) : '–'}</span><span className="rounded-t-[3px] bg-soft" style={{ height: `${v / top * 3.5}rem` }} /><span>{monthName(k).slice(0, 3)}</span></div>)}</div></div>
+  </section>
+}
+/** Every goal, month by month, for one year. */
+function GoalTable() {
+  const { s, today, month } = useApp(), { r } = useMoney(), day = activeDay(s, today), cur = monthOf(day), year = Math.floor(month / 12), months = Array.from({ length: 12 }, (_, i) => year * 12 + i)
+  const rows = s.goals.map(g => { const q = goalPlan(g, day); return { g, v: months.map(k => goalIn(g, q, k, cur)) } }), sum = (a: number[]) => a.reduce((n, x) => n + x, 0), tint = (k: number) => k === cur ? 'bg-pick' : ''
+  const line = (name: string, v: number[], look: string) => <><th scope="row" className={`sticky left-0 h-9.5 truncate bg-white px-3 text-left ${look}`}>{name}</th>{v.map((n, i) => <td key={i} className={`num px-1.5 ${look} ${tint(months[i])}`}>{n ? r(n) : '–'}</td>)}<td className={`num px-2 font-semibold ${look}`}>{r(sum(v))}</td></>
+  return <section className="border-b border-line pt-5 pb-6"><div className="flex flex-wrap items-center justify-between gap-x-4 px-5 lg:px-6"><h2 className="text-[1.0625rem] font-semibold tracking-tight">Month by month</h2><YearStep /></div>
+    <p className="px-5 pb-1 text-sm text-quiet lg:px-6">Past months show what you saved, later ones what’s planned.</p>
+    <div className="relative overflow-x-auto px-2 lg:px-3"><table className="w-full min-w-[52rem] table-fixed border-separate border-spacing-0 text-[0.8125rem]"><thead><tr><th scope="col" className="head sticky left-0 z-10 w-[18%] bg-white">Goal</th>{months.map(k => <th key={k} scope="col" className={`h-9 border-b border-edge px-1.5 text-right ${k === cur ? 'bg-action text-white' : ''}`}>{monthName(k).slice(0, 3)}</th>)}<th scope="col" className="h-9 w-[9%] border-b border-edge px-2 text-right">Total</th></tr></thead>
+      <tbody>{rows.map(({ g, v }) => <tr key={g.id}>{line(g.name, v, 'border-b border-line')}</tr>)}</tbody><tfoot><tr className="font-semibold">{line('All goals', months.map((_, i) => sum(rows.map(x => x.v[i]))), 'border-t border-ink')}</tr></tfoot></table></div>
   </section>
 }
 export function Goals() {
   const { s, open, today } = useApp(), { r } = useMoney(), day = activeDay(s, today), [sel, setSel] = useState(''), [tapped, setTapped] = useState(false), g = s.goals.find(g => g.id === sel) ?? s.goals[0], plans = s.goals.map(g => goalPlan(g, day))
   return <Shell tab="goals" title="Goals" actions={<button type="button" className="btn main" onClick={() => open({ k: 'goal' })}>Add goal</button>} label={g?.name} sheet={tapped} onClose={() => setTapped(false)}
     aside={g && <><h2 className="text-xl font-semibold tracking-tight max-lg:hidden">{g.name}</h2><p className="huge">{r(goalPlan(g, day).left)}</p><p className="mb-3 text-quiet">still to save</p><SaveForm key={`${g.id} ${g.saves.length}`} goal={g} /><div className="mt-7"><GoalForm key={JSON.stringify(g)} goal={g} /></div></>}>
-    {!g ? <Empty title="No goals yet">Name something you’re saving for and when you need it. Headroom works out the monthly amount.</Empty> : <><Figures list={[['Set aside each month', r(goalsIn(s, monthOf(day), today))], ['Saved so far', r(plans.reduce((n, q) => n + q.saved, 0))], ['Still to save', r(plans.reduce((n, q) => n + q.left, 0))]]} />
-      {s.goals.map(x => <GoalCard key={x.id} g={x} on={x === g} onPick={() => { setSel(x.id); setTapped(true) }} />)}<p className="px-5 py-5 text-quiet lg:px-6">The monthly amounts are already kept out of what’s safe to spend.</p></>}
+    {!g ? <Empty title="No goals yet">Name something you’re saving for and when you need it. Headroom works out the monthly amount, or you can plan it month by month.</Empty> : <><Figures list={[['Set aside this month', r(goalsIn(s, monthOf(day), today))], ['Saved so far', r(plans.reduce((n, q) => n + q.saved, 0))], ['Still to save', r(plans.reduce((n, q) => n + q.left, 0))]]} />
+      {s.goals.map(x => <GoalCard key={x.id} g={x} on={x === g} onPick={() => { setSel(x.id); setTapped(true) }} />)}<GoalTable /><p className="px-5 py-5 text-quiet lg:px-6">This month’s amounts are already kept out of what’s safe to spend.</p></>}
   </Shell>
 }
 

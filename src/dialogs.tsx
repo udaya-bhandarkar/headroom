@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CornerDownLeft, Delete, Plus, Search, X } from 'lucide-react'
-import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, MAX, MIN, monthName, monthOf, parseCsv, safeToSpend, setRec, shift, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Rec, type Tx } from './engine.ts'
+import { activeDay, addRepeating, FIXED_CATS, goalPlan, guessCat, guessMapping, importRows, inRange, kindOf, MAX, MIN, monthKey, monthName, monthOf, parseCsv, PERIODS, readPlan, safeToSpend, setRec, shift, uid, validDate, yearOf, type Cat, type Goal, type Kind, type Mapping, type Period, type Rec, type Tx } from './engine.ts'
 import { CatSelect, fmtDate, fmtNear, FreqSelect, LONG, MoneyInput, useApp, useMoney, type Repeats, type Route } from './ctx.tsx'
 import { Dialog, Dot, Err, Field, Logo, Pick, Sheet, shut } from './ui.tsx'
 import { budgetLines, newest } from './figures.ts'
@@ -157,17 +157,27 @@ export function RecForm({ rec, income }: { rec?: Rec; income?: boolean }) {
 export function GoalForm({ goal }: { goal?: Goal }) {
   const { s, up, today } = useApp(), { m } = useMoney(), day = activeDay(s, today), [g, setG] = useState<Goal>(goal ?? { id: uid(), name: '', target: 0, initial: 0, start: day, due: `${yearOf(shift(day, 90))}-12-31`, saves: [] })
   const set = (v: Partial<Goal>) => setG(g => ({ ...g, ...v }))
+  const plan = g.plan ?? [], setPlan = (p: Period[]) => set({ plan: p.length ? p : undefined }), edit = (i: number, v: Partial<Period>) => setPlan(plan.map((p, k) => k === i ? { ...p, ...v } : p))
+  const ready = useMemo(() => { try { return g.plan && validDate(g.due) ? goalPlan({ ...g, plan: readPlan(g.plan) }, day) : undefined } catch { return } }, [g, day])
+  const more = () => { const last = plan.reduce((a, p) => p.to > a ? p.to : a, ''), from = monthKey(last ? monthOf(`${last}-01`) + 1 : monthOf(day)), end = g.due.slice(0, 7); setPlan([...plan, { from, to: end > from ? end : from, amount: 0 }]) }
   return <Form changed={!goal || JSON.stringify(g) !== JSON.stringify(goal)} onSave={() => {
     if (!g.name.trim()) return 'Give the goal a name.'
     if (g.target <= 0) return 'Enter a target above zero.'
     if (!validDate(g.due) || g.due < g.start) return 'Choose a date after the goal starts.'
-    const n = { ...g, name: g.name.trim() }
+    let n = { ...g, name: g.name.trim() }
+    if (g.plan) try { n = { ...n, plan: readPlan(g.plan) } } catch (e) { return (e as Error).message }
     up(s => ({ ...s, goals: goal ? s.goals.map(x => x.id === g.id ? n : x) : [...s.goals, n] }), 'Saved', true)
   }} onDelete={goal && (() => up(s => ({ ...s, goals: s.goals.filter(x => x.id !== goal.id) }), `${goal.name} deleted`, true))}>
     <Field label="Name"><input className="box" maxLength={80} autoComplete="off" placeholder="Summer trip" value={g.name} onChange={e => set({ name: e.target.value })} /></Field>
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-1"><Field label="Target"><MoneyInput label="Target" value={g.target} onChange={target => set({ target })} /></Field><Field label="Needed by"><DateBox min={g.start} value={g.due} onChange={due => set({ due })} /></Field></div>
     <Field label="Already saved at the start"><MoneyInput label="Already saved at the start" value={g.initial} onChange={initial => set({ initial })} /></Field>
     <p className="note -mt-1">Leave this money out of your starting balance, so it isn’t counted twice.</p>
+    <fieldset className="grid gap-3"><legend className="mb-1 font-semibold">Saving plan</legend>
+      {!plan.length && <p className="note">Without a plan, what’s left is spread evenly until the date. Add periods to choose the months and amounts yourself.</p>}
+      {plan.map((p, i) => <div key={i} className="grid gap-x-3 gap-y-2 border-b border-line pb-3 @min-[20rem]:grid-cols-2"><Field label="From"><input type="month" className="box" placeholder="2027-01" value={p.from} onChange={e => edit(i, { from: e.target.value })} /></Field><Field label="To"><input type="month" className="box" placeholder="2027-03" value={p.to} onChange={e => edit(i, { to: e.target.value })} /></Field>
+        <div className="flex items-end gap-2 @min-[20rem]:col-span-2"><div className="min-w-0 flex-1"><Field label="A month"><MoneyInput label={`Amount a month, period ${i + 1}`} value={p.amount} onChange={amount => edit(i, { amount })} /></Field></div><button type="button" className="flex h-11 w-9 items-center justify-center text-quiet lg:h-10" aria-label={`Remove period ${i + 1}`} onClick={() => setPlan(plan.filter((_, k) => k !== i))}><X size={16} aria-hidden /></button></div></div>)}
+      {ready?.gap !== undefined && ready.status !== 'done' && <p role="status" className={`text-sm ${ready.gap < 0 ? 'text-warn' : 'text-quiet'}`}>{ready.gap ? `${m(Math.abs(ready.gap))} ${ready.gap < 0 ? 'short of' : 'over'} the target by the date.` : 'Reaches the target by the date.'}</p>}
+      {plan.length < PERIODS && <button type="button" className="link justify-self-start" onClick={more}><Plus size={16} aria-hidden />Add a period</button>}</fieldset>
     {g.saves.length > 0 && <div><h3 className="font-semibold">Money added</h3><ul>{g.saves.toSorted((a, b) => a.date < b.date ? 1 : -1).map(x => <li key={x.id} className="flex min-h-11 items-center gap-2 border-b border-line lg:min-h-9"><span className="flex-1">{fmtNear(x.date, today)}</span><span>{m(x.amount)}</span><button type="button" className="-mr-2 flex size-9 items-center justify-center text-quiet" aria-label={`Remove ${m(x.amount)} from ${fmtDate(x.date)}`} onClick={() => set({ saves: g.saves.filter(v => v !== x) })}><X size={16} aria-hidden /></button></li>)}</ul></div>}
   </Form>
 }
